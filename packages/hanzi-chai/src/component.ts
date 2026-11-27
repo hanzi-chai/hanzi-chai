@@ -1,7 +1,7 @@
 import { bisectLeft, bisectRight } from "d3-array";
 import { isEqual, range } from "lodash-es";
 import { 区间, 拓扑, 笔画图形 } from "./bezier.js";
-import type { 分类器, 笔画名称 } from "./classifier.js";
+import { type 分类器, type 笔画名称, 归并平笔 } from "./classifier.js";
 import type { 条件, 退化配置 } from "./config.js";
 import type { 矢量图形数据, 结构描述字符 } from "./data.js";
 import { 二笔, type 元素, 未知元素, 笔画 } from "./element.js";
@@ -33,6 +33,10 @@ export const 默认退化配置: 退化配置 = {
     捺: "点",
   } as Record<笔画名称, 笔画名称>,
   no_cross: false,
+  // 文档写的是「缺省 true」，但这儿以前没写，于是方案里带了个不含该字段的
+  // degenerator（例如 CLI 导出时丢字段）就变成「没开」，拆分会和网页不一致。
+  不分平笔: true,
+  散件不隔开: true,
 };
 
 const 笔画名称等价 = (退化器: 退化配置, s1: 笔画名称, s2: 笔画名称) => {
@@ -40,6 +44,87 @@ const 笔画名称等价 = (退化器: 退化配置, s1: 笔画名称, s2: 笔�
   const d1 = 合并[s1] ?? s1;
   const d2 = 合并[s2] ?? s2;
   return d1 === d2;
+};
+
+/** 切一刀的方向：投影方向向量（法向），笔画在这条法向上的投影区间决定它落在线哪一侧 */
+type 切向 = readonly [number, number];
+
+/**
+ * 判「散件」时试的切向：横、竖、两条斜线（"能被一条线切开"就都算）。
+ *
+ * 斜线曾经删掉过：心 能被 135° 切成「卧钩+首点+第二点 | 第三点」，那条接缝正好夹着 必 的 丿。
+ * 现在有「相交不算隔开」——丿 **穿过** 心的点，属于同一套结构 → 放行，所以斜切不会再害 必。
+ * 实测（双乱4 / 10438 字表）：开不开斜切，字表内拆分**一字不差**（全库仅 7 个非常用字受影响）。
+ */
+const 切向列表: 切向[] = [
+  [0, 1],
+  [1, 0],
+  [Math.SQRT1_2, Math.SQRT1_2],
+  [Math.SQRT1_2, -Math.SQRT1_2],
+];
+
+/** 一条笔画在某个切向上的投影区间（用各段曲线的控制点，凸包性质保证不漏） */
+const 投影区间 = (笔画: 笔画图形, 切向: 切向): [number, number] => {
+  let 小 = Infinity;
+  let 大 = -Infinity;
+  for (const 曲线 of 笔画.curveList) {
+    for (const [x, y] of 曲线._controls()) {
+      const t = x * 切向[0] + y * 切向[1];
+      小 = Math.min(小, t);
+      大 = Math.max(大, t);
+    }
+  }
+  return [小, 大];
+};
+
+/** 一条笔画所有端点（每段曲线的起点、终点）在某个切向上的投影值 */
+const 端点投影 = (笔画: 笔画图形, 切向: 切向): number[] => {
+  const 值: number[] = [];
+  for (const 曲线 of 笔画.curveList) {
+    const [起, 终] = 曲线.获取起点和终点();
+    值.push(起[0] * 切向[0] + 起[1] * 切向[1]);
+    值.push(终[0] * 切向[0] + 终[1] * 切向[1]);
+  }
+  return 值;
+};
+
+/**
+ * 「散件」的切法：能被一条**横线或竖线**把各笔切成两半 —— 每一笔都整笔落在线的这一侧或那一侧。
+ * 返回每一种切法（切向 + 两组笔画下标，按根自身的笔画序）。
+ *
+ * 不要求各笔两两「散」：吕 由两个相连的 口 叠成，一笔与另一笔内部都连着，但横线照样切得开，
+ * 所以 吕 是散件。反过来，**能切开不等于它就能跨笔** —— 心 的左点单独在一边，竖线就切得开，
+ * 但 必 里 心 的这条切法接缝是「首点 → 竖弯钩」，笔顺上相邻、没有跨笔，所以 必 照拆 心丿。
+ * 横竖都切不开的（人、口、土、日）才不是散件。
+ */
+const 求切法 = (
+  笔画列表: 笔画图形[],
+  切向们: 切向[] = 切向列表,
+): { 切向: 切向; 上组: number[]; 下组: number[] }[] => {
+  const 切法列表: { 切向: 切向; 上组: number[]; 下组: number[] }[] = [];
+  for (const 切向 of 切向们) {
+    const 项 = 笔画列表
+      .map((笔画, index) => {
+        const [小, 大] = 投影区间(笔画, 切向);
+        return { index, 小, 大 };
+      })
+      .sort((a, b) => a.小 - b.小);
+    const 上组: number[] = [项[0]!.index];
+    let 上组上界 = 项[0]!.大;
+    for (let k = 1; k < 项.length; k++) {
+      if (上组上界 < 项[k]!.小) {
+        // 这里切得开一刀：这一侧一组、那一侧一组
+        切法列表.push({
+          切向,
+          上组: [...上组],
+          下组: 项.slice(k).map((x) => x.index),
+        });
+      }
+      上组.push(项[k]!.index);
+      上组上界 = Math.max(上组上界, 项[k]!.大);
+    }
+  }
+  return 切法列表;
 };
 
 /**
@@ -58,8 +143,10 @@ class 部件 {
     public 标签集合: 源标签集合,
     public 兼容: boolean,
     public 矢量图形: 矢量图形数据,
+    不分平笔 = false,
   ) {
-    this.笔画列表 = 矢量图形.map((x) => new 笔画图形(x));
+    if (不分平笔) this.矢量图形 = 矢量图形.map(归并平笔);
+    this.笔画列表 = this.矢量图形.map((x) => new 笔画图形(x));
     this.拓扑 = new 拓扑(this.笔画列表);
   }
 
@@ -145,6 +232,61 @@ class 部件 {
           return relation.every((cr) => cr.type !== "交");
         });
       });
+    }
+    // 散件不隔开：散件（单个部件能被横线或竖线隔开）在部件里落到不相邻的笔画上时，
+    // 每一种切法都把根分成 1 部、2 部；只看「1 部末笔 → 2 部首笔」之间跨过的笔画，
+    // 它们若落在这两部分的几何空隙里，就算散件被隔开，直接废弃。
+    if (degenerator.散件不隔开) {
+      const 切法列表 = 求切法(rglyph);
+      if (切法列表.length) {
+        const 投影缓存 = new Map<切向, [number, number][]>();
+        const 取投影 = (切向: 切向): [number, number][] => {
+          let 投影 = 投影缓存.get(切向);
+          if (!投影) {
+            投影 = cglyph.map((笔画) => 投影区间(笔画, 切向));
+            投影缓存.set(切向, 投影);
+          }
+          return 投影;
+        };
+        queue = queue.filter((indices) => {
+          // 逐笔相邻：没有跨笔，谈不上被隔开
+          if (indices.every((x, i) => i === 0 || x === indices[i - 1]! + 1)) {
+            return true;
+          }
+          const 已取 = new Set(indices);
+          for (const { 切向, 上组, 下组 } of 切法列表) {
+            const 一索引 = 上组.map((i) => indices[i]!);
+            const 二索引 = 下组.map((i) => indices[i]!);
+            const 一末 = Math.max(...一索引);
+            const 二首 = Math.min(...二索引);
+            if (二首 <= 一末) continue; // 两部分在笔顺上交错，这一刀在这里不成立
+            const 投影 = 取投影(切向);
+            const 空隙上 = Math.max(...一索引.map((i) => 投影[i]![1]));
+            const 空隙下 = Math.min(...二索引.map((i) => 投影[i]![0]));
+            if (空隙下 <= 空隙上) continue; // 两部分在这条法向上分不开，这一刀不成立
+            // 与根的任何一笔「交」着的笔画不算隔开：它是**穿过**根的（革的竖穿过二的上横、串的竖
+            // 穿过两个口），说明它长在根身上，不是把根隔开的外来笔画。只端点在根上「搭一下」（连）
+            // 不算 —— 汉字里几乎每一笔都搭着别的笔，那是外来笔画最常见的形态（瓦里 乓下 的顶横：
+            // 竖提、横折弯钩都只是从它的端点上挂下去，谁也没穿过它）。
+            const 与根相交 = (j: number) =>
+              indices.some((i) =>
+                (ctopology.matrix[Math.max(j, i)]![Math.min(j, i)] ?? []).some(
+                  (r) => r.type === "交",
+                ),
+              );
+            for (let j = 一末 + 1; j < 二首; j++) {
+              if (已取.has(j)) continue;
+              const [小, 大] = 投影[j]!;
+              // 只要**有一段**落在两部的空隙里，就算它占了这道缝 —— 不看它是否整笔都在缝里
+              if (小 < 空隙下 && 大 > 空隙上) {
+                if (与根相交(j)) continue;
+                return false;
+              }
+            }
+          }
+          return true;
+        });
+      }
     }
     return queue
       .filter((x) => this.验证特殊字根(root, x))

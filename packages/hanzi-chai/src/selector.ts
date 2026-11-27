@@ -9,6 +9,7 @@ const 默认筛选器列表: string[] = [
   "能连不交",
   "能散不连",
   "全符笔顺",
+  "根形变",
   "取大优先",
 ];
 
@@ -134,6 +135,88 @@ class 连续笔顺 implements 筛选器 {
     return [unsorted];
   }
 }
+
+/**
+ * 规则：根形变
+ *
+ * 每个字根取「每一笔的重心」，按包围盒对齐到该字根的标准字形，再看重心的偏移。
+ * 因为只对齐包围盒、只看重心，以下都不计入：整体放大、上下拉长、左右拉长、
+ * 笔画本身的长短与弧度。剩下的只有笔与笔之间的相对位置，也就是「空隙」比例。
+ * 偏移超过阈值的字根各计一分。
+ */
+class 根形变 implements 筛选器 {
+  static readonly type = "根形变";
+  /** 偏移达到该值即认为该根失真 */
+  static 阈值 = 0.12;
+
+  评价(scheme: 拆分方式, { 部件图形: component }: 拆分环境) {
+    const 笔画列表 = component._笔画列表();
+    let 失真根数 = 0;
+    for (const { 字根, 笔画索引 } of scheme) {
+      const 标准笔画列表 = (字根 as { _笔画列表?: () => unknown[] })
+        ._笔画列表;
+      // 复合体与单笔根不参与：前者有天然分隔线，后者只有一个点，必然对齐
+      if (typeof 标准笔画列表 !== "function") continue;
+      const 本 = 根几何(笔画索引.map((i) => 笔画列表[i]!));
+      const 标 = 根几何(标准笔画列表.call(字根) as never[]);
+      if (本.重心.length !== 标.重心.length) continue;
+      if (本.重心.length < 2) continue;
+      const 本宽 = 本.盒.x1 - 本.盒.x0;
+      const 本高 = 本.盒.y1 - 本.盒.y0;
+      const 标宽 = 标.盒.x1 - 标.盒.x0;
+      const 标高 = 标.盒.y1 - 标.盒.y0;
+      // 某个方向没有延展时（纯竖、纯横）不缩放，否则会把点全压到一边
+      const 横比 = 本宽 > 0.5 ? 本宽 / Math.max(标宽, 0.001) : 1;
+      const 纵比 = 本高 > 0.5 ? 本高 / Math.max(标高, 0.001) : 1;
+      const 尺度 = Math.max(本宽, 本高, 1);
+      for (const [i, 重心] of 本.重心.entries()) {
+        const 原 = 标.重心[i]!;
+        const x = 本.盒.x0 + (原[0] - 标.盒.x0) * 横比;
+        const y = 本.盒.y0 + (原[1] - 标.盒.y0) * 纵比;
+        const 偏移 = Math.hypot(重心[0] - x, 重心[1] - y) / 尺度;
+        if (偏移 > 根形变.阈值) {
+          失真根数 += 1;
+          break;
+        }
+      }
+    }
+    return [失真根数];
+  }
+}
+
+type 点 = [number, number];
+
+/** 取每一笔的重心，以及全部采样点的包围盒 */
+const 根几何 = (笔画列表: { curveList: { 求值(t: number): 点 }[] }[]) => {
+  const 重心: 点[] = [];
+  const 采样: 点[] = [];
+  for (const 笔 of 笔画列表) {
+    let sx = 0;
+    let sy = 0;
+    let n = 0;
+    for (const 曲线 of 笔.curveList) {
+      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+        const p = 曲线.求值(t);
+        sx += p[0];
+        sy += p[1];
+        n += 1;
+        采样.push(p);
+      }
+    }
+    重心.push([sx / n, sy / n]);
+  }
+  const xs = 采样.map((p) => p[0]);
+  const ys = 采样.map((p) => p[1]);
+  return {
+    重心,
+    盒: {
+      x0: Math.min(...xs),
+      x1: Math.max(...xs),
+      y0: Math.min(...ys),
+      y1: Math.max(...ys),
+    },
+  };
+};
 
 /**
  * 规则：非形近根
@@ -317,6 +400,7 @@ export {
   多强字根,
   少弱字根,
   根少优先,
+  根形变,
   结构完整,
   能散不连,
   能连不交,

@@ -123,6 +123,7 @@ export function 获取字库(配置: 配置): Result<字库, Error> {
     标准化自定义(自定义字形),
     变换器列表,
     字形来源列表,
+    配置.analysis?.degenerator?.不分平笔 ?? true,
   );
   if (!字库或错误.ok) {
     return 字库或错误;

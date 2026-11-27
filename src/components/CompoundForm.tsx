@@ -12,7 +12,9 @@ import {
   复合体,
   type 复合体数据,
   type 字符,
+  图形盒子,
   所有源标签,
+  是部件,
   type 拼接部件数据,
   type 结构描述字符,
   结构描述字符列表,
@@ -116,14 +118,21 @@ export default function CompoundForm({
                   console.error(字形列表.error);
                   return null;
                 }
-                const 复合体实例 = 字形列表.value.find(
-                  (x) => x instanceof 复合体,
-                );
-                if (复合体实例 === undefined) {
-                  console.error("未找到复合体实例");
-                  return null;
+                // 复合体 → 递归渲染；**拼接部件**（spliced_component）在渲染字形那一步
+                // 已经被合并成一个真部件（见 primitive.ts 的渲染字形），直接拿它的矢量图形。
+                const 字形 = 字形列表.value[0];
+                if (字形 === undefined) return null;
+                if (是部件(字形)) {
+                  // 拼接部件在「渲染字形」那步已经被合并成一个真部件（见 primitive.ts），
+                  // 直接拿它的矢量图形，别再去找复合体实例（那样会找不到 → 预览空白）。
+                  return (
+                    <StrokesView
+                      displayMode
+                      glyph={图形盒子.从笔画列表构建(字形.矢量图形)}
+                    />
+                  );
                 }
-                const 如图形 = 字库.递归渲染复合体(复合体实例);
+                const 如图形 = 字库.递归渲染复合体(字形);
                 if (!如图形.ok) {
                   console.error(如图形.error);
                   return null;

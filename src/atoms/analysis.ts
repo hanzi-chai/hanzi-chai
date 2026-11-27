@@ -20,6 +20,16 @@ export const 相交不拆原子 = focusAtom(退化配置原子, (o) =>
   o.prop("no_cross").valueOr(false),
 );
 
+/** 不分平笔（缺省 true）：字库构造时把平撇/平点/平捺折成撇/点/捺，见 退化配置.不分平笔 */
+export const 不分平笔原子 = focusAtom(退化配置原子, (o) =>
+  o.prop("不分平笔").valueOr(true),
+);
+
+/** 散件不隔开（缺省 true）：横线或竖线能切成两半的根不许被别的笔画隔开去拼，见 退化配置.散件不隔开 */
+export const 散件不隔开原子 = focusAtom(退化配置原子, (o) =>
+  o.prop("散件不隔开").valueOr(true),
+);
+
 export const 过滤器列表原子 = focusAtom(分析配置原子, (o) =>
   o.prop("selector").valueOr([] as string[]),
 );
