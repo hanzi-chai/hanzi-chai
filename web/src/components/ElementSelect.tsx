@@ -10,17 +10,26 @@ import {
 import { ElementDisplay, Select } from "./Utils";
 
 interface ElementSelectProps {
-  value: 元素;
+  value?: 元素;
   onChange: (e: 元素) => void;
   includeOptional?: boolean;
+  extraElements?: 元素[];
+  placeholder?: string;
+  onClear?: () => void;
   onlyRootsAndStrokes?: boolean; // 仅显示字根和笔画
 }
 
 export default function ElementSelect(
   props: ElementSelectProps & { className?: string; allowClear?: boolean },
 ) {
-  const { value, onChange, onlyRootsAndStrokes, includeOptional, ...rest } =
-    props;
+  const {
+    value,
+    onChange,
+    onlyRootsAndStrokes,
+    includeOptional,
+    extraElements,
+    ...rest
+  } = props;
   const 决策 = useAtomValueUnwrapped(强类型决策原子);
   const 决策空间 = useAtomValueUnwrapped(强类型决策空间原子);
   const 字库 = useAtomValue(字库原子);
@@ -30,6 +39,7 @@ export default function ElementSelect(
   if (!includeOptional) {
     全部元素 = 全部元素.filter((x) => 决策.get(x) !== undefined);
   }
+  全部元素 = [...new Set([...全部元素, ...(extraElements ?? [])])];
   if (onlyRootsAndStrokes) {
     全部元素 = 全部元素.filter(
       (x) =>
@@ -41,7 +51,7 @@ export default function ElementSelect(
   }
   return (
     <Select
-      value={value.获取名称()}
+      value={value?.获取名称()}
       onChange={(s) => {
         const 元素 = 名称映射.get(s);
         if (元素) onChange(元素);

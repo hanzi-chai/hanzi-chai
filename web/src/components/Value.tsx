@@ -64,12 +64,16 @@ const ValueEditor = ({
   allowVariables,
   allowPlaceholder,
   isCurrent,
+  allowDisabled = true,
+  extraMergeTargets,
 }: {
   value: 强类型广义安排;
   onChange: (newValue: 强类型广义安排) => void;
   allowVariables?: boolean;
   allowPlaceholder?: boolean;
   isCurrent?: boolean;
+  allowDisabled?: boolean;
+  extraMergeTargets?: Parameters<typeof ElementSelect>[0]["extraElements"];
 }) => {
   const alphabet = useAtomValue(字母表原子);
   const { 笔画列表: 笔画 } = useAtomValueUnwrapped(全部合法元素原子);
@@ -89,7 +93,7 @@ const ValueEditor = ({
           }
         }}
         options={[
-          { label: "禁用", value: "禁用" },
+          ...(allowDisabled ? [{ label: "禁用", value: "禁用" as const }] : []),
           { label: "键位", value: "键位" },
           { label: "归并", value: "归并" },
         ]}
@@ -98,6 +102,7 @@ const ValueEditor = ({
       {是强类型归并(value) ? (
         <ElementSelect
           includeOptional
+          extraElements={extraMergeTargets}
           value={value.element}
           onChange={(newValue) => onChange({ element: newValue })}
         />

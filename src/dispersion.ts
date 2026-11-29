@@ -14,7 +14,10 @@ export interface 离散分析配置 {
   top: number;
 }
 
-export function 筛选组装结果(条目: readonly 组装条目[], 配置: 离散分析配置) {
+export function 筛选组装结果(
+  条目: readonly 组装条目[],
+  配置: Pick<离散分析配置, "type" | "top">,
+) {
   const 结果 = 条目
     .filter(
       ({ 词 }) =>
@@ -63,6 +66,21 @@ export function 分析元素分组(
   最大码长: number,
   合并组列表: readonly (readonly 强类型元素位或编码[])[] = [],
 ): Map<string, 组装条目[]> {
+  return 投影元素分组(
+    配置.position,
+    筛选组装结果(条目, 配置),
+    最大码长,
+    合并组列表,
+  );
+}
+
+/** 对已经按类型和字频筛选的同一组条目，可反复使用各个空位模式。 */
+export function 投影元素分组(
+  位置: readonly number[],
+  条目: readonly 组装条目[],
+  最大码长: number,
+  合并组列表: readonly (readonly 强类型元素位或编码[])[] = [],
+): Map<string, 组装条目[]> {
   const 合并索引 = new Map<string, string>();
   合并组列表.forEach((组, i) => {
     for (const 位 of 组) {
@@ -72,13 +90,16 @@ export function 分析元素分组(
     }
   });
   const 结果 = new Map<string, 组装条目[]>();
-  for (const 项 of 筛选组装结果(条目, 配置)) {
+  for (const 项 of 条目) {
     const { 元素序列 } = 项;
     const 序列 = Array.from({ length: 最大码长 }, (_, i) => {
-      if (!配置.position.includes(i)) return "*";
+      if (!位置.includes(i)) return "*";
       const 位 = 元素序列.元素序列[i];
       if (位 === undefined) return "ε";
-      return 合并索引.get(JSON.stringify(下转换(位))) ?? 下转换(位);
+      const 码位 = 下转换(位);
+      return 合并索引.size
+        ? (合并索引.get(JSON.stringify(码位)) ?? 码位)
+        : 码位;
     });
     const key = JSON.stringify(序列);
     const 组 = 结果.get(key) ?? [];

@@ -58,7 +58,7 @@ function 引用(安排: 广义安排) {
     : [];
 }
 
-function 变更字根(方案: 方案上下文, 改动: readonly 字根改动[]) {
+export function 变更字根(方案: 方案上下文, 改动: readonly 字根改动[]) {
   const {
     配置: { form },
     名称映射,
@@ -157,13 +157,18 @@ function 取当前组装条目(方案: 方案上下文): 组装条目[] {
   );
 }
 
-function 全量评分(方案: 方案上下文, { tables, rootPenalty }: 选根评分配置) {
-  const 码长 = 方案.配置.encoder.max_length;
-  const 键数 = new Set(方案.配置.form.alphabet ?? 默认字母表).size;
-  const 条目 = 归并组装结果(
+/** 共用于选根试算、评分与重码组挖掘。 */
+export function 组装选根方案(方案: 方案上下文) {
+  return 归并组装结果(
     取当前组装条目(方案).filter(({ 元素序列 }) => 元素序列.元素序列.length > 0),
     方案.决策,
   );
+}
+
+function 全量评分(方案: 方案上下文, { tables, rootPenalty }: 选根评分配置) {
+  const 码长 = 方案.配置.encoder.max_length;
+  const 键数 = new Set(方案.配置.form.alphabet ?? 默认字母表).size;
+  const 条目 = 组装选根方案(方案);
   const 分组 = tables.map((表) => 分析原始重码(表, 条目, 码长));
   const 表分 = 分组.map((分布, i) =>
     估计阶重码(分布, 码长 - tables[i]!.position.length, 键数),
