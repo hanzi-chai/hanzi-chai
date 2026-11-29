@@ -1,4 +1,5 @@
 import type { 组装条目 } from "./assembly.js";
+import type { 元素 } from "./element.js";
 import {
   下转换,
   type 强类型元素位或编码,
@@ -32,10 +33,12 @@ export function 筛选组装结果(
 export function 归并组装结果(
   条目: readonly 组装条目[],
   决策: 强类型决策,
+  记录元素?: (元素: 元素) => void,
 ): 组装条目[] {
   const 解析 = (码位: 强类型元素位或编码): 强类型元素位或编码 => {
     const 已访问 = new Set<string>();
     while (typeof 码位 !== "string") {
+      记录元素?.(码位.element);
       const 名称 = JSON.stringify(下转换(码位));
       if (已访问.has(名称)) throw new Error(`元素位归并循环：${名称}`);
       已访问.add(名称);

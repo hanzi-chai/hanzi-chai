@@ -285,6 +285,7 @@ export class 取码器 {
     private conditions: Record<string, 条件节点配置>,
     private max_length: number,
     private 分类器: 分类器,
+    private 记录元素?: (元素: 元素) => void,
   ) {
     const 当前或潜在长度 = 计算当前或潜在长度(决策, 决策空间);
     if (!当前或潜在长度.ok) {
@@ -313,6 +314,7 @@ export class 取码器 {
           // 如果是固定编码，直接加入
           码位序列.push(元素.获取名称());
         } else {
+          this.记录元素?.(元素);
           const 长度 = this.当前或潜在长度.get(元素) ?? 0;
           // 如果没有定义指标，就是全取；否则检查指标是否有效并取
           if (index === undefined) {
@@ -408,6 +410,7 @@ export class 取码器 {
   满足(condition: 条件节点配置, result: 基本汉字分析) {
     const { object, operator } = condition;
     const target = this.寻找(object, result);
+    if (target) this.记录元素?.(target);
     const fn = this.谓词表[operator];
     if ("value" in condition) {
       return fn(target, condition.value, this.线性化决策);

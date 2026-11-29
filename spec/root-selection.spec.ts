@@ -1,5 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { 分析选根, 运行方案, type 选根评分配置 } from "../src/index.js";
+import {
+  准备方案,
+  分析选根,
+  创建静态选根组装,
+  变更字根,
+  序列化组装结果,
+  替换方案键盘,
+  组装选根方案,
+  运行方案,
+  type 选根评分配置,
+} from "../src/index.js";
 import { fixtureConfig, fixtureContext } from "./fixtures/scheme.js";
 
 const 前码: 选根评分配置 = {
@@ -8,6 +18,45 @@ const 前码: 选根评分配置 = {
 };
 
 describe("智能选根", () => {
+  it("增量拆分与组装保持构词、归并和多音去重后的原始次序", () => {
+    const config = fixtureConfig();
+    config.encoder.rules = [{ length_equal: 2, formula: "AaBa" }];
+    config.form.mapping.二 = "b";
+    const 数据 = fixtureContext(config).数据;
+    const base = 准备方案(config, {
+      ...数据,
+      原始词典: [
+        ...数据.原始词典,
+        { 词: "二", 拼音: ["er2"], 频率: 25 },
+        { 词: "一二", 拼音: ["yi1", "er2"], 频率: 5 },
+      ],
+    });
+    const 拆分 = base.字库.创建静态拆分试算(base.字形分析配置, base.汉字集合);
+    const 组装 = 创建静态选根组装(base);
+    const 基态拆分 = 拆分(base.字形分析配置);
+    const 基态组装 = 组装(base.组装配置, 基态拆分.分析);
+    基态拆分.采用();
+    基态组装.采用();
+    expect(基态组装.条目[1]?.拼音来源列表).toHaveLength(2);
+    expect(基态组装.条目[2]?.频率).toBe(15);
+
+    for (const changes of [
+      [{ name: "二", value: "ab" }],
+      [{ name: "二", value: { element: "1" } }],
+      [{ name: "二", value: null }],
+    ]) {
+      const 新方案 = 替换方案键盘(base, 变更字根(base, changes));
+      const 变体拆分 = 拆分(新方案.字形分析配置);
+      const 变体组装 = 组装(新方案.组装配置, 变体拆分.分析);
+      expect(序列化组装结果(变体组装.条目)).toEqual(
+        序列化组装结果(组装选根方案(新方案)),
+      );
+      expect(变体组装.条目[0]).toBe(基态组装.条目[0]);
+      变体拆分.采用();
+      变体组装.采用();
+    }
+  });
+
   it("按五位元素序列和实际键数计算零阶与一阶", () => {
     const config = fixtureConfig();
     config.encoder.max_length = 5;

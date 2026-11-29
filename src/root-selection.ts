@@ -16,6 +16,7 @@ import {
 } from "./dispersion.js";
 import type { 字形 } from "./repertoire.js";
 import {
+  type 分析方案,
   type 方案上下文,
   替换方案键盘,
   组装方案,
@@ -149,8 +150,11 @@ export function 变更字根(方案: 方案上下文, 改动: readonly 字根改
   return { ...form, mapping, mapping_space };
 }
 
-function 取当前组装条目(方案: 方案上下文): 组装条目[] {
-  const 结果 = 组装方案(方案);
+function 取当前组装条目(
+  方案: 方案上下文,
+  分析?: ReturnType<typeof 分析方案>,
+): 组装条目[] {
+  const 结果 = 组装方案(方案, 分析);
   if (!结果.dynamic) return 结果.条目;
   return 选取当前组装条目(结果.条目, 方案.决策).filter(
     (项): 项 is 组装条目 => 项 !== undefined,
@@ -158,9 +162,14 @@ function 取当前组装条目(方案: 方案上下文): 组装条目[] {
 }
 
 /** 共用于选根试算、评分与重码组挖掘。 */
-export function 组装选根方案(方案: 方案上下文) {
+export function 组装选根方案(
+  方案: 方案上下文,
+  分析?: ReturnType<typeof 分析方案>,
+) {
   return 归并组装结果(
-    取当前组装条目(方案).filter(({ 元素序列 }) => 元素序列.元素序列.length > 0),
+    取当前组装条目(方案, 分析).filter(
+      ({ 元素序列 }) => 元素序列.元素序列.length > 0,
+    ),
     方案.决策,
   );
 }
@@ -456,3 +465,5 @@ export interface 选根结果 {
   missing: number;
   rounds: 选根轮次[];
 }
+
+export { 创建静态选根组装 } from "./root-selection-assembly.js";

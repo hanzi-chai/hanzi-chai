@@ -1,14 +1,13 @@
 import {
   下转换,
-  估计阶重码,
   准备方案,
+  创建静态选根组装,
   type 原始词典,
   变更字根,
   type 基本字形数据,
   type 复合体,
   type 字库,
   type 字符数据,
-  投影元素分组,
   是复合体,
   是部件,
   替换方案键盘,
@@ -38,6 +37,7 @@ import {
 } from "./变体mapping";
 import { 汇总字频 } from "./字频";
 import { 根安排描述 } from "./安排显示";
+import { 创建选根评分 } from "./智能选根评分";
 import { 编译根数罚分 } from "./根数罚分";
 
 // 「两个字形是不是同一个根」的判据必须全站共用一套（见 字形同形键 注释），
@@ -796,7 +796,10 @@ const combinations = (n: number, k: number): number[][] => {
 
 export class 智能选根核心 {
   private 上下文;
+  private 拆分试算?: ReturnType<字库["创建静态拆分试算"]>;
   private 表配置;
+  private 评分;
+  private 组装试算?: ReturnType<typeof 创建静态选根组装>;
   private 基态条目: 组装条目[] = [];
   private 覆盖 = new Set<string>();
   private 表组: { 值: number }[] = [];
@@ -848,6 +851,11 @@ export class 智能选根核心 {
       top: 表.top ?? 0,
       模式: 展开表模式({ ...表, maxLength: 配置0.encoder.max_length }),
     }));
+    this.评分 = 创建选根评分(
+      this.表配置,
+      配置0.encoder.max_length,
+      this.按键数,
+    );
   }
 
   变体mapping(
@@ -859,7 +867,7 @@ export class 智能选根核心 {
     return 构建变体mapping(基, 加, 删, 占位);
   }
 
-  private 计分(mapping: 配置["form"]["mapping"]) {
+  private 计分(mapping: 配置["form"]["mapping"], 采用 = false) {
     const 原mapping = this.配置0.form.mapping;
     const 改动 = [
       ...new Set([...Object.keys(原mapping), ...Object.keys(mapping)]),
@@ -867,36 +875,61 @@ export class 智能选根核心 {
       .filter((name) => !isEqual(原mapping[name], mapping[name]))
       .map((name) => ({ name, value: mapping[name] ?? null }));
     const form = 改动.length ? 变更字根(this.上下文, 改动) : this.配置0.form;
-    const 条目 = 组装选根方案(替换方案键盘(this.上下文, form));
-    const 覆盖 = new Set(
-      条目.flatMap(({ 词, 拼音来源列表 }) =>
-        拼音来源列表.map((拼音) =>
-          JSON.stringify([词.map((字) => 字.获取名称()), 拼音]),
-        ),
-      ),
-    );
-    const 码长 = this.配置0.encoder.max_length;
-    const 表 = this.表配置.map((t) => {
-      const 对象 = 筛选组装结果(条目, { type: t.类型, top: t.top });
-      const 值 = t.模式.reduce((sum, 空位) => {
-        const 位置 = range(码长).filter((i) => !空位.includes(i));
-        const 分组 = 投影元素分组(位置, 对象, 码长);
-        return sum + 估计阶重码(分组, 码长 - 位置.length, this.按键数);
-      }, 0);
-      return { 值 };
-    });
+    const 方案 = 替换方案键盘(this.上下文, form);
+    const 分析 = this.配置0.analysis;
+    if (
+      !分析?.dynamic &&
+      (分析?.component_analyzer || "默认") === "默认" &&
+      (分析?.compound_analyzer || "默认") === "默认"
+    ) {
+      this.拆分试算 ??= this.字库.创建静态拆分试算(
+        this.上下文.字形分析配置,
+        this.上下文.汉字集合,
+      );
+    }
+    if (this.拆分试算 && (this.配置0.encoder.assembler || "默认") === "默认") {
+      this.组装试算 ??= 创建静态选根组装(this.上下文);
+    }
+    const 试算 = this.拆分试算?.(方案.字形分析配置);
+    const 组装 = 试算 && this.组装试算?.(方案.组装配置, 试算.分析);
+    const 条目 =
+      组装?.条目 ??
+      组装选根方案(方案, 试算 && { dynamic: false, value: 试算.分析 });
+    const 覆盖 = 组装
+      ? this.覆盖
+      : new Set(
+          条目.flatMap(({ 词, 拼音来源列表 }) =>
+            拼音来源列表.map((拼音) =>
+              JSON.stringify([词.map((字) => 字.获取名称()), 拼音]),
+            ),
+          ),
+        );
+    if (!组装 && [...this.覆盖].some((key) => !覆盖.has(key))) {
+      throw new Error("此变体会使部分条目失去编码");
+    }
+    const 评分 = this.评分(条目, 采用);
+    const { 表 } = 评分;
     const 总分 = 表.reduce(
       (sum, { 值 }, i) => sum + 值 * this.表配置[i]!.权重,
       0,
     );
     if (!Number.isFinite(总分)) throw new Error("选根评分无效");
-    return { 条目, 覆盖, 表, 总分 };
+    return {
+      条目,
+      覆盖,
+      表,
+      总分,
+      采用: () => {
+        试算?.采用();
+        组装?.采用();
+        评分.采用();
+      },
+    };
   }
 
   设置基态(mapping: 配置["form"]["mapping"]) {
-    const score = this.计分(mapping);
-    if ([...this.覆盖].some((key) => !score.覆盖.has(key)))
-      throw new Error("此变体会使部分条目失去编码");
+    const score = this.计分(mapping, true);
+    score.采用();
     this.基态条目 = score.条目;
     this.覆盖 = score.覆盖;
     this.表组 = score.表;
@@ -906,8 +939,6 @@ export class 智能选根核心 {
   评变体(mapping: 配置["form"]["mapping"]): 变体评分 | { 失败: string } {
     try {
       const score = this.计分(mapping);
-      if ([...this.覆盖].some((key) => !score.覆盖.has(key)))
-        return { 失败: "此变体会使部分条目失去编码" };
       return {
         总分: score.总分,
         表: Object.fromEntries(

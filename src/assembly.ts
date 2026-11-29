@@ -120,6 +120,7 @@ interface 组装配置 {
   自定义分析映射: 自定义分析映射;
   分类器: 分类器;
   来源列表: string[];
+  记录取码元素?: (元素: 元素) => void;
 }
 
 interface 元素序列 extends 来源和兼容标记 {
@@ -189,6 +190,7 @@ class 默认组装器 extends 按规则构词 {
       this.配置.条件映射,
       this.配置.最大码长,
       this.配置.分类器,
+      this.配置.记录取码元素,
     );
   }
 
@@ -277,16 +279,23 @@ const 组装 = (
   配置: 组装配置,
   拼音分析结果: 拼音分析结果,
   字形分析结果: 字形分析结果,
+  追踪?: {
+    开始: (拼音条目: 拼音分析结果[number]) => void;
+    输出: (项: 组装条目, 来源: 拼音分析结果[number]) => void;
+  },
 ) => {
   const { 分析结果 } = 字形分析结果;
   const 组装结果: 组装条目[] = [];
+  const 来源列表: 拼音分析结果 = [];
   const 组装器 = 获取注册表().创建组装器(配置.组装器 || "默认", 配置)!;
-  for (const { 词, 拼音, 频率, 元素映射 } of 拼音分析结果) {
+  for (const 拼音条目 of 拼音分析结果) {
+    const { 词, 拼音, 频率, 元素映射 } = 拼音条目;
     if (
       词.length > 1 &&
       !配置.构词规则列表.some((rule) => 匹配词长(rule, 词.length))
     )
       continue;
+    追踪?.开始(拼音条目);
     const 元素序列列表: 元素序列[] = [];
     if (词.length === 1) {
       const 字 = 词[0]!;
@@ -330,11 +339,13 @@ const 组装 = (
     }
     for (const 元素序列 of 元素序列列表) {
       组装结果.push({ 词, 元素序列, 频率, 拼音来源列表: [拼音] });
+      if (追踪) 来源列表.push(拼音条目);
     }
   }
   const 去重后组装结果: 组装条目[] = [];
+  const 去重后来源: 拼音分析结果 = [];
   const 索引映射 = new Map<string, number>();
-  for (const 组装 of 组装结果) {
+  for (const [i, 组装] of 组装结果.entries()) {
     const hash = `${组装.词.map((x) => x.获取名称()).join("")}:${总序列化(组装.元素序列.元素序列)}`;
     const 索引 = 索引映射.get(hash);
     if (索引 !== undefined) {
@@ -344,6 +355,12 @@ const 组装 = (
     } else {
       索引映射.set(hash, 去重后组装结果.length);
       去重后组装结果.push(组装);
+      if (追踪) 去重后来源.push(来源列表[i]!);
+    }
+  }
+  if (追踪) {
+    for (const [i, 项] of 去重后组装结果.entries()) {
+      追踪.输出(项, 去重后来源[i]!);
     }
   }
   return ok(去重后组装结果);

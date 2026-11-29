@@ -1,3 +1,4 @@
+import { isEqual } from "lodash-es";
 import { type 分类器, 合并分类器 } from "./classifier.js";
 import { type 基本部件分析, 部件, 默认退化配置 } from "./component.js";
 import type { 基本复合体分析 } from "./compound.js";
@@ -112,6 +113,17 @@ export interface 字形分析基本配置 {
   字形来源列表: string[];
 }
 
+interface 分析字形准备 {
+  取分析字形: (字形: 字形) => 字形;
+  待分析部件集合: Set<部件>;
+  待分析复合体集合: Set<复合体>;
+}
+
+interface 部件匹配复用 {
+  取部件字根: (元素: 字符 | 字形, 字形: 字形) => 部件字根;
+  匹配部件字根: (部件: 部件, 字根: 部件字根) => readonly number[];
+}
+
 interface 字形分析配置 {
   意符优先字形?: ReadonlySet<number>;
   决策: 强类型决策;
@@ -120,6 +132,7 @@ interface 字形分析配置 {
   字根决策: Map<字根, 强类型安排>;
   字根决策空间: Map<字根, 强类型安排描述[]>;
   可选字根: Set<字根>;
+  匹配部件字根?: 部件匹配复用["匹配部件字根"];
   分类器: 分类器; // 已经填充过默认值
   部件字根列表: 部件字根[];
   复合体字根映射: Map<复合体, 部件字根>;
@@ -579,6 +592,7 @@ class 字库 {
     自定义分析映射: Map<字形, 字根元素[]>,
     动态自定义分析映射: Map<字形, 字根元素[][]>,
     取分析字形 = (字形: 字形) => 字形,
+    复用?: 部件匹配复用,
   ): Result<字形分析配置, Error> {
     const 字根决策 = new Map<字根, 强类型安排>();
     const 字根决策空间 = new Map<字根, 强类型安排描述[]>();
@@ -606,23 +620,10 @@ class 字库 {
         }
         for (const 原字形 of 字形列表) {
           const 字根字形 = 取分析字形(原字形);
-          if (是部件(字根字形)) {
-            const 字根实例 = new 部件字根(元素, 字根字形);
-            部件字根列表.push(字根实例);
-            所有字根.push(字根实例);
-          } else {
-            const 部件字形 = new 部件({
-              type: "component",
-              id: 0,
-              strokes: 字根字形.图形盒子.获取笔画列表(),
-              operator: undefined,
-              references: undefined,
-            });
-            const 字根实例 = new 部件字根(元素, 部件字形);
-            部件字根列表.push(字根实例);
-            复合体字根映射.set(字根字形, 字根实例);
-            所有字根.push(字根实例);
-          }
+          const 字根实例 = (复用?.取部件字根 ?? 创建部件字根)(元素, 字根字形);
+          部件字根列表.push(字根实例);
+          所有字根.push(字根实例);
+          if (是复合体(字根字形)) 复合体字根映射.set(字根字形, 字根实例);
         }
       }
       for (const 字根 of 所有字根) {
@@ -697,6 +698,7 @@ class 字库 {
     }
     return ok({
       意符优先字形,
+      匹配部件字根: 复用?.匹配部件字根,
       决策,
       决策空间,
       线性化决策,
@@ -745,15 +747,11 @@ class 字库 {
     return { 待分析部件集合, 待分析复合体集合 };
   }
 
-  准备分析(base: 字形分析基本配置, 汉字集合: Set<字符>) {
-    const {
-      分析配置,
-      决策,
-      决策空间,
-      线性化决策,
-      自定义分析映射,
-      动态自定义分析映射,
-    } = base;
+  private 准备分析字形(
+    base: 字形分析基本配置,
+    汉字集合: Set<字符>,
+  ): Result<分析字形准备, Error> {
+    const { 分析配置 } = base;
     const 融合字形集合 = 获取融合字形集合(分析配置, base.数据配置);
     for (const id of 融合字形集合) {
       const 字形 = this.获取字形(id);
@@ -780,6 +778,29 @@ class 字库 {
       分析字形映射.set(字形, 分析字形);
       return 分析字形;
     };
+    return ok({
+      取分析字形,
+      ...this.获取待分析部件和复合体集合(汉字集合, 取分析字形),
+    });
+  }
+
+  准备分析(
+    base: 字形分析基本配置,
+    汉字集合: Set<字符>,
+    已准备?: 分析字形准备,
+    复用?: 部件匹配复用,
+  ) {
+    const {
+      分析配置,
+      决策,
+      决策空间,
+      线性化决策,
+      自定义分析映射,
+      动态自定义分析映射,
+    } = base;
+    const 字形准备 = 已准备 ? ok(已准备) : this.准备分析字形(base, 汉字集合);
+    if (!字形准备.ok) return 字形准备;
+    const { 取分析字形 } = 字形准备.value;
     const 如配置 = this.准备字形分析配置(
       分析配置,
       决策,
@@ -788,11 +809,10 @@ class 字库 {
       自定义分析映射,
       动态自定义分析映射,
       取分析字形,
+      复用,
     );
     if (!如配置.ok) return 如配置;
     const 配置 = 如配置.value;
-    const { 待分析部件集合, 待分析复合体集合 } =
-      this.获取待分析部件和复合体集合(汉字集合, 取分析字形);
     const 部件分析器 = 获取注册表().创建部件分析器(
       分析配置.component_analyzer || "默认",
       配置,
@@ -802,11 +822,10 @@ class 字库 {
       配置,
     )!;
     return ok({
-      待分析部件集合,
-      待分析复合体集合,
+      ...字形准备.value,
+      配置,
       部件分析器,
       复合体分析器,
-      取分析字形,
       字根部件列表: 配置.部件字根列表,
       复合体字根映射: 配置.复合体字根映射,
     });
@@ -824,15 +843,33 @@ class 字库 {
   ): Result<字形分析结果, Error> {
     const 分析配置或错误 = this.准备分析(base, 汉字集合);
     if (!分析配置或错误.ok) return 分析配置或错误;
-    const 分析配置 = 分析配置或错误.value;
+    return this.分析已准备字形(分析配置或错误.value, 汉字集合);
+  }
+
+  private 分析已准备字形(
+    分析配置: 分析准备,
+    汉字集合: Set<字符>,
+    基态?: 字形分析结果,
+    待重算?: (字形: 字形) => boolean,
+  ): Result<字形分析结果, Error> {
     const { 部件分析结果 } = 分析配置.复合体分析器;
     const 复合体分析结果 = new Map<复合体, 基本复合体分析>();
     for (const 部件 of 分析配置.待分析部件集合) {
+      const 旧分析 = 基态?.部件分析结果.get(部件);
+      if (旧分析 && !待重算?.(部件)) {
+        部件分析结果.set(部件, 旧分析);
+        continue;
+      }
       const 分析 = 分析配置.部件分析器.分析(部件);
       if (!分析.ok) return 分析;
       部件分析结果.set(部件, 分析.value);
     }
     for (const 复合体 of 分析配置.待分析复合体集合) {
+      const 旧分析 = 基态?.复合体分析结果.get(复合体);
+      if (旧分析 && !待重算?.(复合体)) {
+        复合体分析结果.set(复合体, 旧分析);
+        continue;
+      }
       const 分析 = 分析配置.复合体分析器.分析(复合体);
       if (!分析.ok) return 分析;
       复合体分析结果.set(复合体, 分析.value);
@@ -840,6 +877,17 @@ class 字库 {
     const 分析结果 = new Map<字符, 基本字符字形分析[]>();
     for (const 字符 of 汉字集合) {
       const 字形来源列表 = this.字符表.get(字符.toNumber())?.final_glyphs ?? [];
+      const 旧分析 = 基态?.分析结果.get(字符);
+      if (
+        旧分析 &&
+        !字形来源列表.some(({ id }) => {
+          const 字形 = this.字形库.获取字形(id);
+          return 字形 && 待重算?.(分析配置.取分析字形(字形));
+        })
+      ) {
+        分析结果.set(字符, 旧分析);
+        continue;
+      }
       const 分析列表: 基本字符字形分析[] = [];
       for (const 字形来源数据 of 字形来源列表) {
         const { id, ...rest } = 字形来源数据;
@@ -862,6 +910,69 @@ class 字库 {
       复合体分析结果,
       字根部件列表: 分析配置.字根部件列表,
     });
+  }
+
+  /** 试算共用字形与切片，只重拆受键盘改动影响的字形。 */
+  创建静态拆分试算(base: 字形分析基本配置, 汉字集合: Set<字符>) {
+    const 字形准备 = this.准备分析字形(base, 汉字集合);
+    if (!字形准备.ok) throw 字形准备.error;
+    const { 待分析部件集合 } = 字形准备.value;
+    const 字根缓存 = new WeakMap<字符 | 字形, WeakMap<字形, 部件字根>>();
+    const 切片索引 = new WeakMap<部件字根, Map<部件, number[]>>();
+    const 退化器 = base.分析配置.degenerator ?? 默认退化配置;
+    const 取切片 = (字根: 部件字根) => {
+      let 切片 = 切片索引.get(字根);
+      if (!切片) {
+        切片 = new Map();
+        for (const 部件 of 待分析部件集合) {
+          const 命中 = 部件.生成新二进制切片列表(字根, 退化器);
+          if (命中.length) 切片.set(部件, 命中);
+        }
+        切片索引.set(字根, 切片);
+      }
+      return 切片;
+    };
+    const 空切片: readonly number[] = [];
+    const 复用: 部件匹配复用 = {
+      取部件字根: (元素, 字形) => {
+        let 字形索引 = 字根缓存.get(元素);
+        if (!字形索引) {
+          字形索引 = new WeakMap();
+          字根缓存.set(元素, 字形索引);
+        }
+        let 根 = 字形索引.get(字形);
+        if (!根) {
+          根 = 创建部件字根(元素, 字形);
+          字形索引.set(字形, 根);
+        }
+        return 根;
+      },
+      匹配部件字根: (部件, 字根) => 取切片(字根).get(部件) ?? 空切片,
+    };
+    let 基态: { 准备: 分析准备; 分析: 字形分析结果 } | undefined;
+    return ({
+      决策,
+      决策空间,
+      线性化决策,
+    }: Pick<字形分析基本配置, "决策" | "决策空间" | "线性化决策">) => {
+      const 变体 = { ...base, 决策, 决策空间, 线性化决策 };
+      const 准备 = this.准备分析(变体, 汉字集合, 字形准备.value, 复用);
+      if (!准备.ok) throw 准备.error;
+      const 待重算 = 基态 && 需要重拆(基态.准备.配置, 准备.value.配置, 取切片);
+      const 分析 = this.分析已准备字形(
+        准备.value,
+        汉字集合,
+        基态?.分析,
+        待重算,
+      );
+      if (!分析.ok) throw 分析.error;
+      return {
+        分析: 分析.value,
+        采用: () => {
+          基态 = { 准备: 准备.value, 分析: 分析.value };
+        },
+      };
+    };
   }
 
   /**
@@ -915,6 +1026,85 @@ class 字库 {
       字根部件列表: 分析配置.字根部件列表,
     });
   }
+}
+
+type 分析准备 = Extract<ReturnType<字库["准备分析"]>, { ok: true }>["value"];
+
+function 创建部件字根(元素: 字符 | 字形, 字形: 字形) {
+  const 部件字形 = 是部件(字形)
+    ? 字形
+    : new 部件({
+        type: "component",
+        id: 0,
+        strokes: 字形.图形盒子.获取笔画列表(),
+        operator: undefined,
+        references: undefined,
+      });
+  return new 部件字根(元素, 部件字形);
+}
+
+function 需要重拆(
+  基态: 字形分析配置,
+  当前: 字形分析配置,
+  取切片: (根: 部件字根) => ReadonlyMap<部件, readonly number[]>,
+) {
+  const 旧根 = new Set(基态.部件字根列表);
+  const 新根 = new Set(当前.部件字根列表);
+  // 同一个切片可以被不同字根覆盖。顺序变化时重新比较相关部件。
+  const 次序变化 = !同一顺序(
+    基态.部件字根列表.filter((根) => 新根.has(根)),
+    当前.部件字根列表.filter((根) => 旧根.has(根)),
+  );
+  const 受影响部件 = new Set<部件>();
+  for (const 根 of new Set([...旧根, ...新根])) {
+    if (
+      次序变化 ||
+      !旧根.has(根) ||
+      !新根.has(根) ||
+      基态.可选字根.has(根) !== 当前.可选字根.has(根) ||
+      !isEqual(基态.字根决策.get(根), 当前.字根决策.get(根)) ||
+      基态.强字根列表.includes(根) !== 当前.强字根列表.includes(根) ||
+      基态.弱字根列表.includes(根) !== 当前.弱字根列表.includes(根)
+    ) {
+      for (const 部件 of 取切片(根).keys()) 受影响部件.add(部件);
+    }
+  }
+  // 笔画根默认存在于每个部件的切片集合，不能通过部件字根索引定位。
+  const 其他根变化 = [
+    ...new Set([...基态.字根决策空间.keys(), ...当前.字根决策空间.keys()]),
+  ].some(
+    (根) =>
+      !(根 instanceof 部件字根) &&
+      (基态.可选字根.has(根) !== 当前.可选字根.has(根) ||
+        !isEqual(基态.字根决策.get(根), 当前.字根决策.get(根))),
+  );
+  const 缓存 = new Map<字形, boolean>();
+  const 需拆 = (字形: 字形): boolean => {
+    if (其他根变化) return true;
+    const 已检查 = 缓存.get(字形);
+    if (已检查 !== undefined) return 已检查;
+    const 变化 =
+      !同一顺序(基态.自定义分析映射.get(字形), 当前.自定义分析映射.get(字形)) ||
+      (是部件(字形)
+        ? 受影响部件.has(字形)
+        : 基态.复合体字根映射.get(字形) !== 当前.复合体字根映射.get(字形) ||
+          基态.字根决策.has(基态.复合体字根映射.get(字形)!) !==
+            当前.字根决策.has(当前.复合体字根映射.get(字形)!) ||
+          字形.部分列表.some(需拆));
+    缓存.set(字形, 变化);
+    return 变化;
+  };
+  return 需拆;
+}
+
+function 同一顺序<T>(甲?: readonly T[], 乙?: readonly T[]): boolean {
+  return (
+    甲 === 乙 ||
+    (甲 !== undefined &&
+      乙 !== undefined &&
+      甲.length === 乙.length &&
+      甲.every((项, i) => 项 === 乙[i]))
+  );
 }
 
 export type {
