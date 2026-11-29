@@ -892,22 +892,23 @@ export class 智能选根核心 {
     }
     const 试算 = this.拆分试算?.(方案.字形分析配置);
     const 组装 = 试算 && this.组装试算?.(方案.组装配置, 试算.分析);
-    const 条目 =
-      组装?.条目 ??
-      组装选根方案(方案, 试算 && { dynamic: false, value: 试算.分析 });
-    const 覆盖 = 组装
-      ? this.覆盖
-      : new Set(
-          条目.flatMap(({ 词, 拼音来源列表 }) =>
+    const 全量条目 = 组装
+      ? undefined
+      : 组装选根方案(方案, 试算 && { dynamic: false, value: 试算.分析 });
+    const 取条目 = () => 组装?.条目 ?? 全量条目!;
+    const 覆盖 = 全量条目
+      ? new Set(
+          全量条目.flatMap(({ 词, 拼音来源列表 }) =>
             拼音来源列表.map((拼音) =>
               JSON.stringify([词.map((字) => 字.获取名称()), 拼音]),
             ),
           ),
-        );
-    if (!组装 && [...this.覆盖].some((key) => !覆盖.has(key))) {
+        )
+      : this.覆盖;
+    if (全量条目 && [...this.覆盖].some((key) => !覆盖.has(key))) {
       throw new Error("此变体会使部分条目失去编码");
     }
-    const 评分 = this.评分(条目, 采用);
+    const 评分 = this.评分(取条目, 采用, 组装?.变动);
     const { 表 } = 评分;
     const 总分 = 表.reduce(
       (sum, { 值 }, i) => sum + 值 * this.表配置[i]!.权重,
@@ -915,7 +916,8 @@ export class 智能选根核心 {
     );
     if (!Number.isFinite(总分)) throw new Error("选根评分无效");
     return {
-      条目,
+      取条目,
+      条目数: 组装?.条目数 ?? 全量条目!.length,
       覆盖,
       表,
       总分,
@@ -929,8 +931,8 @@ export class 智能选根核心 {
 
   设置基态(mapping: 配置["form"]["mapping"]) {
     const score = this.计分(mapping, true);
+    this.基态条目 = score.取条目();
     score.采用();
-    this.基态条目 = score.条目;
     this.覆盖 = score.覆盖;
     this.表组 = score.表;
     this.总分基 = score.总分;
@@ -944,7 +946,7 @@ export class 智能选根核心 {
         表: Object.fromEntries(
           score.表.map(({ 值 }, i) => [this.表配置[i]!.名, 值]),
         ),
-        字数: score.条目.length,
+        字数: score.条目数,
       };
     } catch (e) {
       return { 失败: e instanceof Error ? e.message : String(e) };

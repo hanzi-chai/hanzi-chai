@@ -40,6 +40,7 @@ describe("智能选根", () => {
     expect(基态组装.条目[1]?.拼音来源列表).toHaveLength(2);
     expect(基态组装.条目[2]?.频率).toBe(15);
 
+    let 上次条目 = 基态组装.条目;
     for (const changes of [
       [{ name: "二", value: "ab" }],
       [{ name: "二", value: { element: "1" } }],
@@ -52,6 +53,15 @@ describe("智能选根", () => {
         序列化组装结果(组装选根方案(新方案)),
       );
       expect(变体组装.条目[0]).toBe(基态组装.条目[0]);
+      const { 加入, 移除, 比较词序 } = 变体组装.变动!;
+      expect(移除).not.toContain(上次条目[0]!);
+      expect(变体组装.条目数).toBe(上次条目.length - 移除.length + 加入.length);
+      const 恢复 = [
+        ...上次条目.filter((条目) => !移除.includes(条目)),
+        ...加入,
+      ].sort(比较词序);
+      expect(恢复).toEqual(变体组装.条目);
+      上次条目 = 变体组装.条目;
       变体拆分.采用();
       变体组装.采用();
     }
