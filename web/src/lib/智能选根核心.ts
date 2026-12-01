@@ -876,20 +876,15 @@ export class 智能选根核心 {
       .map((name) => ({ name, value: mapping[name] ?? null }));
     const form = 改动.length ? 变更字根(this.上下文, 改动) : this.配置0.form;
     const 方案 = 替换方案键盘(this.上下文, form);
-    const 分析 = this.配置0.analysis;
-    if (
-      !分析?.dynamic &&
-      (分析?.component_analyzer || "默认") === "默认" &&
-      (分析?.compound_analyzer || "默认") === "默认"
-    ) {
-      this.拆分试算 ??= this.字库.创建静态拆分试算(
-        this.上下文.字形分析配置,
-        this.上下文.汉字集合,
-      );
-    }
-    if (this.拆分试算 && (this.配置0.encoder.assembler || "默认") === "默认") {
-      this.组装试算 ??= 创建静态选根组装(this.上下文);
-    }
+    // 只按「能不能增量」决定要不要建试算，不按「分析器/组装器是不是默认实现」：
+    // 创建静态拆分试算 与 创建静态选根组装 内部本来就照方案创建对应的分析器与组装器。
+    // 动态方案同样适用——选根只看当前映射的静态拆分，组装选根方案 恒传 dynamic: false，
+    // 备选分支不参与打分。
+    this.拆分试算 ??= this.字库.创建静态拆分试算(
+      this.上下文.字形分析配置,
+      this.上下文.汉字集合,
+    );
+    this.组装试算 ??= 创建静态选根组装(this.上下文);
     const 试算 = this.拆分试算?.(方案.字形分析配置);
     const 组装 = 试算 && this.组装试算?.(方案.组装配置, 试算.分析);
     const 全量条目 = 组装
