@@ -131,6 +131,7 @@ export interface 自动搜索配置 {
   加根范围?: string;
   减根范围?: string;
   罚分表达式?: string;
+  /** 相似归并：组内任一成员在册就把整组拉进候选池（缺省关） */
   自动归并相似根?: boolean;
   字根表?: 字根表规则[];
   预置归并文本?: string;
@@ -748,7 +749,13 @@ const 点开提示 = ({
   <Popover
     trigger="click"
     placement="bottomLeft"
-    content={<div style={{ maxWidth: 宽 }}>{内容}</div>}
+    content={
+      // 高度上限是兜底：个别说明（预置归并那套状态机）行数多，浮层会一路向下长、
+      // 把下面的控件全盖住；超了就自己滚，别指望每处都有人去精简。
+      <div style={{ maxWidth: 宽, maxHeight: 340, overflowY: "auto" }}>
+        {内容}
+      </div>
+    }
   >
     <span style={{ cursor: "pointer" }}>{children}</span>
   </Popover>
@@ -1409,8 +1416,7 @@ function 手动分析面板() {
     <>
       <Typography.Title level={2}>加减根分析</Typography.Title>
       <Typography.Paragraph type="secondary">
-        选一批候选字根，以「加根」「减根」任意组合试算：系统按操作重拆分，逐表对比分数变化；已在方案中的根配上新安排即为改根。每张表可自定义统计对象（类型）、空位模式、范围前
-        N 条与权重。
+        可以加根、改根、减根来查看阶重变化。注：给已有根设键位就相当于改根。
         <Popover
           trigger="click"
           content={
@@ -1724,7 +1730,7 @@ const 默认四表 = (maxLength: number): 评分表输入[] => [
     ),
   },
   {
-    name: "四码拥挤",
+    name: "三简拥挤",
     type: "single",
     top: 1500,
     weight: 26,
@@ -1736,7 +1742,6 @@ const 默认四表 = (maxLength: number): 评分表输入[] => [
       [0, 1, 3],
       [0, 2, 3],
       [1, 2, 3],
-      [0, 1, 2, 3],
     ],
   },
   {
@@ -1744,12 +1749,7 @@ const 默认四表 = (maxLength: number): 评分表输入[] => [
     type: "single",
     top: 800,
     weight: 676,
-    patterns: [
-      [2, 3],
-      [0, 2, 3],
-      [1, 2, 3],
-      [0, 1, 2, 3],
-    ],
+    patterns: [[2, 3], [0, 2, 3], [1, 2, 3]],
   },
 ];
 
@@ -1778,12 +1778,29 @@ function 评分表面板() {
   return (
     <>
       <Typography.Paragraph type="secondary">
-        这些评分表是「智能选根」的优化目标（加权和最小者优先）。类型 =
-        统计对象（全部 = 一字词与多字词混排；一字词 /
-        多字词），与「统计一」的「类型」口径完全一致， 缺省为一字词。patterns =
-        手动指定空位模式（一个模式 = 一组计入统计的位）。top =
-        范围只统计该类型按频率排序的前 N 条（0
-        为全部）。编辑在离开输入框（失焦）后才生效重算。
+        此处是整个智能选根的核心，所有的分数都是基于评分表来计算。评分表的分数可以简单理解为重码数，越小越好。
+        <Popover
+          trigger="click"
+          content={
+            <div style={{ maxWidth: 460 }}>
+              <p style={{ marginTop: 0 }}>
+                类型：只统计哪类词——一字词 / 多字词 /
+                全部（混排），口径与「统计一」的「类型」相同，缺省一字词。
+              </p>
+              <p>
+                统计前 N：只算这类词里频率最高的前 N 条，0 = 全算。字多的方案通常设成几百到一千五，免得低频词把分数淹没。
+              </p>
+              <p>
+                空位模式：一行一组「哪几位相同」。例：「一二**」是前两码相同的那批字算一处拥挤；「*二**」是第二码相同的。想压哪种重码就加哪一行。
+              </p>
+              <p>
+                权重：这样一处拥挤计多少分——越在意它，调得越大。
+              </p>
+            </div>
+          }
+        >
+          <InfoCircleOutlined style={{ marginLeft: 6, cursor: "pointer" }} />
+        </Popover>
       </Typography.Paragraph>
       <Flex gap="small" style={{ marginBottom: 16 }}>
         <Button
@@ -2002,7 +2019,7 @@ function 智能选根面板() {
   const [允许减根, 设允许减根] = useState(初始配置.允许减根 ?? true);
   const [自动停止, 设自动停止] = useState(初始配置.自动停止 ?? true);
   const [自动归并相似根, 设自动归并相似根] = useState(
-    初始配置.自动归并相似根 ?? true,
+    初始配置.自动归并相似根 ?? false,
   );
   const [预置归并文本, 设预置归并文本] = useState(初始配置.预置归并文本 ?? "");
   // 参数写回方案（`autoselect` 块）：与 配置 的其余部分一起存，导出 yaml 时自然带上。
@@ -2072,6 +2089,8 @@ function 智能选根面板() {
     变化: number | null;
   } | null>(null);
   const [轮日志, 设轮日志] = useState<轮结果[]>([]);
+  /** 加根池建好了却一个可加的根都没有——文案按具体原因分三种；搜完也留着，直到下次开始 */
+  const [可加根为空文案, 设可加根为空] = useState("");
   // 轨迹列展示：纯前端偏好，不进方案配置（换方案/刷新回到默认那四列）
   const [轨迹列, 设轨迹列] = useState<Record<string, boolean>>(初始轨迹列);
   // 抓包用：实时镜像最新轮日志与最近一轮的 mapping 快照，强杀后据此合成已选好的根
@@ -2674,6 +2693,7 @@ function 智能选根面板() {
     快照引用.current = null;
     设结果(null);
     设错误("");
+    设可加根为空("");
     设运行中(true);
     设进度(null);
     设阶段("启动 Worker……");
@@ -2707,6 +2727,9 @@ function 智能选根面板() {
           break;
         case "手动指定问题":
           设归并失败提示((旧) => [...旧, { 文本: data.文本, 轮: null }]);
+          break;
+        case "可加根为空":
+          设可加根为空(data.说明 as string);
           break;
         case "完成":
           设结果(data.结果);
@@ -2908,11 +2931,10 @@ function 智能选根面板() {
   return (
     <>
       <Typography.Paragraph type="secondary">
-        按「开始搜索」后，每轮自动试删、试加字根并显示各表分数变化，自动应用最有利的一步，直到没有改进或达到轮数上限；过程中可随时停止，结果可应用到方案。
+        点击「开始搜索」后，程序将尝试先删所有可删的根，加所有可加的根，最终找出最好的那个并进入下一轮。注：有些难理解的术语，可点击展开详细解释。
         {/* 说明的唯一入口（2026-10-30 定案）：界面各处不再挂 ⓘ／下划线，可发现性全交给这一句。
             与正文同字号同色、紧贴在末尾（用户："字太小，改到小 i 前面，大小和前面一样大"），
             别降成小灰字、也别另起一行占版面。 */}
-        <span>不知道某个名词是什么意思，点那几个字就会展开说明。</span>
         <Popover
           trigger="click"
           content={
@@ -2927,7 +2949,9 @@ function 智能选根面板() {
         </Popover>
       </Typography.Paragraph>
       <Typography.Title level={3} className="mt-2!">
-        候选字根
+        <点开提示 内容="此处配置程序可加的字根。如果你想加对降重有用的根，就用重码组挖掘；想加出现在汉字中次数多的根，就用字内部件；想自己指定根，就用手动指定；而字频范围这个表用处不大。">
+          候选字根
+        </点开提示>
       </Typography.Title>
       <Flex gap={16} align="center" wrap="wrap">
         <Dropdown
@@ -3400,7 +3424,9 @@ function 智能选根面板() {
         ))}
       </div>
       <Typography.Title level={3} className="mt-2!">
-        根与归并
+        <点开提示 内容="此处设置字根编码、预置归并、根数罚分。字根编码决定了程序加根时用的编码；自动归并相似根会预先归并内置的若干组相似根；预置归并则可以手动归并你认同的字根组，且有相当高的优先级，程序会无条件地执行你设置好的归并；根数罚分一般会在根越多时分越高，防止总根数过多，也可以防止加入收益不够高的根。">
+          根与归并
+        </点开提示>
       </Typography.Title>
       <Flex gap={16} align="center" wrap="wrap">
         <Flex gap={6} align="center">
@@ -3483,35 +3509,26 @@ function 智能选根面板() {
           style={{ flex: "1 1 420px", minWidth: 360 }}
         >
           <点开提示
-            宽={460}
+            宽={340}
             内容={
-              <div style={{ maxWidth: 460, lineHeight: 1.7 }}>
-                <div>
-                  整体归并「大=人」：大的所有码都等同于「人」，自己不占码位。
-                </div>
-                <div>· 「人」已在方案 → 大立刻变成它的别名。</div>
-                <div>
-                  · 「人」在候选池、还没进方案 →
-                  大先退出方案（开跑时和跑起来后都一样），等「人」被加入时一起回来。
-                </div>
-                <div>
-                  · 「人」完全不在池 → 大先不动，记「待生效」，等「人」进池。
-                </div>
-                <div>· 「人」被删 → 大跟着删；大不能单独增删。</div>
+              <div style={{ lineHeight: 1.65 }}>
+                <div>整体归并「大=人」：「大」不占码位，始终跟着「人」走。</div>
+                <div>· 人在方案 → 大立刻成为别名。</div>
+                <div>· 人只在候选池 → 大先退出方案，等人加入时一起回来。</div>
+                <div>· 人都不在 → 大不动，记「待生效」。</div>
+                <div>· 人被删 → 大跟着删；大不能单独增删。</div>
 
                 <div style={{ marginTop: 8 }}>
-                  码位归并「的 1=人 2」：的保留自己的码，只把第 1
-                  码换成「人」的第 2 码（两侧留空格写第几码）。
+                  码位归并「亼 1=人 2」：「亼」保留自己的码，只把第 1
+                  码借成「人」的第 2 码。
                 </div>
-                <div>· 「人」已在方案 → 当场换掉那一位。</div>
-                <div>
-                  · 「人」在候选池、还没进方案 →
-                  的按归并退出方案（开跑时和跑起来后都一样）；等「人」进了方案，的再被加入时自动带上这处借位。
-                </div>
-                <div>· 「人」完全不在池 → 的先不动，照原样用自己的码。</div>
-                <div>
-                  · 「人」被删 →
-                  的引用悬空，跟着删；的可以单独增删，不影响「人」。
+                <div>· 人在方案 → 亼被加入时才带上借位。</div>
+                <div>· 人只在候选池 → 亼退出方案，且在人进方案前不许加。</div>
+                <div>· 人都不在 → 亼照旧用自己的码；人进池后随即退出方案。</div>
+                <div>· 人被删 → 亼跟着删；亼可单独增删，不影响人。</div>
+
+                <div style={{ marginTop: 8, opacity: 0.75 }}>
+                  以上判断在开跑、每轮开头、重建加根池时各重算一次。
                 </div>
               </div>
             }
@@ -3595,7 +3612,9 @@ function 智能选根面板() {
         </Flex>
       </Flex>
       <Typography.Title level={3} className="mt-2!">
-        搜索行为
+        <点开提示 内容="自动搜索的核心。搜索程序每轮都会加若干根或删若干根；轮数上限决定了跑几轮；自动停止决定了负收益时是否提前中止；重建加根池则可以在中途重挖重码组，找到当前状态最可能有用的字根（但如果你设置的候选字根表里没有重码组挖掘，则重建加根池对你完全没有作用）。还可以设置加根个数和删根个数，以及加根范围和减根范围。">
+          搜索行为
+        </点开提示>
       </Typography.Title>
       <Flex gap={16} align="center" wrap="wrap">
         <Flex gap={6} align="center">
@@ -3687,6 +3706,21 @@ function 智能选根面板() {
           <Typography.Text type="danger">{富文本(错误)}</Typography.Text>
         )}
       </Flex>
+      {(可加根为空文案 || 顶部失败.length > 0) && (
+        <Alert
+          className="mt-2!"
+          type="warning"
+          showIcon
+          message={
+            <div>
+              {可加根为空文案 && <div>{可加根为空文案}</div>}
+              {顶部失败.map((t, i) => (
+                <div key={i}>{富文本(t)}</div>
+              ))}
+            </div>
+          }
+        />
+      )}
       {(运行中 || 阶段) && (
         <Alert
           className="mt-2!"
@@ -3757,20 +3791,6 @@ function 智能选根面板() {
                 </Typography.Text>
               </>
             ) : undefined
-          }
-        />
-      )}
-      {顶部失败.length > 0 && (
-        <Alert
-          className="mt-2!"
-          type="warning"
-          showIcon
-          message={
-            <div>
-              {顶部失败.map((t, i) => (
-                <div key={i}>{富文本(t)}</div>
-              ))}
-            </div>
           }
         />
       )}

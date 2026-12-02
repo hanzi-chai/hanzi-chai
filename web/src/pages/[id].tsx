@@ -80,14 +80,16 @@ export default function EditorLayout() {
   return (
     <Layout hasSider>
       <Layout.Sider
-        className="overflow-auto h-screen fixed z-999 left-0 top-0 bottom-0"
+        className="深色侧边栏 overflow-auto h-screen fixed z-999 left-0 top-0 bottom-0"
         breakpoint="md"
         collapsible
         collapsedWidth={58}
         onCollapse={(v) => setCollapsed(v)}
         width={160}
       >
-        <Flex vertical>
+        {/* Sider 的收起 trigger 悬浮在底部（高 48px、不占内容空间），不垫这 48px 的话，
+            菜单滚到底时最后一项「图示」会被它盖住——看似消失，点不到也看不见。 */}
+        <Flex vertical className="pb-12!">
           <Tooltip
             title="返回首页"
             placement={isCollapsed ? "right" : "bottom"}

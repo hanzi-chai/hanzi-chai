@@ -25,7 +25,9 @@ import { CharacterWithTooltip } from "./Utils";
 
 const 使用康熙部首原子 = atomWithStorage("使用康熙部首", false);
 const 使用部首补充原子 = atomWithStorage("使用部首补充", false);
-const 相似字根推荐原子 = atomWithStorage("相似字根推荐", true);
+/** 「推荐相似字根」开关：控制 ElementAdder 里 RootRecommendation 的确认气泡是否弹出。
+ *  开关本体在元素池的显示选项里，但生效点在编码页的添加按钮——两处共用这一个原子。 */
+export const 相似字根推荐原子 = atomWithStorage("相似字根推荐", true);
 const 隐藏旧版私用区原子 = atomWithStorage("隐藏旧版私用区", true);
 
 const 字符字形偏好列表 = [

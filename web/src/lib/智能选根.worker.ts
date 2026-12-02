@@ -197,6 +197,7 @@ self.onmessage = async (e: MessageEvent) => {
       on预置归并失败: (文本: string, 轮?: number | null) =>
         post({ type: "预置归并失败", 文本, 轮 }),
       on手动指定问题: (文本: string) => post({ type: "手动指定问题", 文本 }),
+      on可加根为空: (说明: string) => post({ type: "可加根为空", 说明 }),
       应停止: () => 停止,
     };
     const 结果 = 核心.搜索(msg.mapping, msg.参数 as 搜索参数, 回调);

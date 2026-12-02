@@ -8,6 +8,7 @@ import {
   强类型决策原子,
   当前元素原子,
 } from "~/atoms";
+import { 相似字根推荐原子 } from "./ElementPool";
 import { CharacterDisplay } from "./Utils";
 
 const GROUPS = [
@@ -75,6 +76,9 @@ export default function RootRecommendation({ value }: RootRecommendationProps) {
     }
   }
   const addMapping = useMapAddAtom(强类型决策原子);
+  // 「推荐相似字根」开关（元素池显示选项里那只）真正管的就是这只气泡：
+  // 关掉时跳过确认、点「添加」直接加当前根，不再弹「是否一并添加」。
+  const 推荐相似字根 = useAtomValue(相似字根推荐原子);
   const 决策快照 = useAtomValueUnwrapped(强类型决策原子);
   const set决策 = useSetAtom(强类型决策原子);
 
@@ -89,7 +93,7 @@ export default function RootRecommendation({ value }: RootRecommendationProps) {
   );
 
   if (!(当前元素 instanceof 字符)) return children;
-  const 元素列表 = 推荐映射.get(当前元素);
+  const 元素列表 = 推荐相似字根 ? 推荐映射.get(当前元素) : undefined;
 
   if (!元素列表) return children;
 

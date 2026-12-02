@@ -18,6 +18,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Alert,
   Button,
+  Checkbox,
   Divider,
   Flex,
   Input,
@@ -513,10 +514,11 @@ const MappingHeader = () => {
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [mappingType, setMappingType] = useAtom(编码类型原子);
   const [alphabet, setAlphabet] = useAtom(字母表原子);
+  const [显示手柄, 设显示手柄] = useAtom(拖动手柄原子);
   return (
     <>
       <Typography.Title level={3}>键盘映射</Typography.Title>
-      <Flex justify="center" align="baseline" gap="small">
+      <Flex justify="center" align="baseline" gap="small" wrap="wrap">
         编码类型：
         <Select
           value={mappingType}
@@ -563,6 +565,13 @@ const MappingHeader = () => {
         >
           <Button>自定义排列顺序</Button>
         </Popconfirm>
+        <Checkbox
+          checked={显示手柄}
+          onChange={(e) => 设显示手柄(e.target.checked)}
+          style={{ whiteSpace: "nowrap" }}
+        >
+          拖动排序
+        </Checkbox>
       </Flex>
       <Flex justify="center" align="baseline" gap="small">
         <MappingUploader setImportResult={setImportResult} />
@@ -581,6 +590,9 @@ type 行顺序 = Record<string, string[]>;
 const 行顺序存储 = atomFamily((id: string) =>
   atomWithStorage<行顺序>(`chai.row-order:${id}`, {}),
 );
+/** 是否显示拖动手柄（字根簇的「拖动 ×根」与行首的「对换 ×键」）。
+ *  关掉 = 手柄不渲染，映射顺序只能看不能拖；已存的「行顺序」仍照常显示。 */
+const 拖动手柄原子 = atomWithStorage("chai.drag-handle", true);
 const 拖动ID = ({ 键, 根 }: 拖动目标) => JSON.stringify([键, 根]);
 const 可搬运 = ({ 元素, 安排 }: 映射项) =>
   !(元素 instanceof 拼音元素) && typeof 安排[0] === "string";
@@ -601,10 +613,13 @@ function 拖动手柄({
   目标,
   标签,
   children,
+  只显示 = false,
 }: {
   目标: 拖动目标;
   标签: string;
   children: React.ReactNode;
+  /** 只渲染同一个按钮、不挂拖拽（拖动排序关掉时用）：键名还得站在原位，换别的元素会歪。 */
+  只显示?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform } = useDraggable({
     id: 拖动ID(目标),
@@ -612,15 +627,15 @@ function 拖动手柄({
   });
   return (
     <Button
-      ref={setNodeRef}
+      ref={只显示 ? undefined : setNodeRef}
       size="small"
       type="text"
       aria-label={标签}
       title={标签}
-      className="touch-none cursor-grab"
+      className={只显示 ? undefined : "touch-none cursor-grab"}
       style={{ transform: CSS.Translate.toString(transform) }}
-      {...attributes}
-      {...listeners}
+      {...(只显示 ? {} : attributes)}
+      {...(只显示 ? {} : listeners)}
     >
       {children}
     </Button>
@@ -628,6 +643,7 @@ function 拖动手柄({
 }
 
 function 字根簇({ symbol, 簇 }: { symbol: string; 簇: 映射项[] }) {
+  const 显示手柄 = useAtomValue(拖动手柄原子);
   const 目标 = { 键: symbol, 根: 簇名(簇) };
   const { setNodeRef, isOver } = useDroppable({ id: 拖动ID(目标), data: 目标 });
   const 可拖 = 可搬运(簇[0]!);
@@ -638,7 +654,7 @@ function 字根簇({ symbol, 簇 }: { symbol: string; 簇: 映射项[] }) {
       gap="small"
       className={isOver ? "outline rounded outline-blue-400" : undefined}
     >
-      {可拖 && (
+      {可拖 && 显示手柄 && (
         <拖动手柄 目标={目标} 标签={`拖动 ${目标.根}`}>
           <MenuOutlined />
         </拖动手柄>
@@ -656,6 +672,7 @@ function 字根簇({ symbol, 簇 }: { symbol: string; 簇: 映射项[] }) {
 const MappingRow = memo(
   ({ symbol, clusters }: { symbol: string; clusters: 映射项[][] }) => {
     const [alphabet, setAlphabet] = useAtom(字母表原子);
+    const 显示手柄 = useAtomValue(拖动手柄原子);
     const 目标 = { 键: symbol };
     const { setNodeRef, isOver } = useDroppable({
       id: 拖动ID(目标),
@@ -664,6 +681,7 @@ const MappingRow = memo(
     return (
       <Flex
         ref={setNodeRef}
+        align="center"
         className={`border-t border-[#aaa] min-h-9 ${isOver ? "bg-blue-50" : ""}`}
       >
         <Button
@@ -676,7 +694,11 @@ const MappingRow = memo(
           }
           icon={<DeleteOutlined />}
         />
-        <拖动手柄 目标={目标} 标签={`对换 ${symbol} 行`}>
+        <拖动手柄
+          目标={目标}
+          标签={`对换 ${symbol} 行`}
+          只显示={!显示手柄}
+        >
           {symbol}
         </拖动手柄>
         <Flex align="center" wrap="wrap" gap="small">
