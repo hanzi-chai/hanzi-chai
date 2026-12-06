@@ -64,7 +64,7 @@ export default function ResultDetail({
       <Button
         onClick={() =>
           addCustomization(
-            glyph.id.toString(),
+            glyph.获取名称(),
             拆分方式.map((x) => x.字根.获取名称()),
           )
         }

@@ -273,7 +273,6 @@ export const AdjustableElementGroup = ({
             $shouldHighlight={from === currentElement}
             className="text-[0.85em]"
           >
-            {!displayMode && <sup title="整体归并">3</sup>}
             <ElementDisplay
               key={from.获取名称()}
               hideTypeNames={displayMode}
@@ -661,7 +660,6 @@ function 字根簇({ symbol, 簇 }: { symbol: string; 簇: 映射项[] }) {
       )}
       {簇.map(({ 元素, 安排 }) => (
         <Flex key={元素.获取名称()} align="center">
-          {typeof 安排[0] !== "string" && <sup title="引用首码">2</sup>}
           <AdjustableElementGroup element={元素} value={安排} />
         </Flex>
       ))}

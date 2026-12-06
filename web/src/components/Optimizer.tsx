@@ -9,7 +9,7 @@ import {
   Statistic,
   Typography,
 } from "antd";
-import type { 求解器配置, 配置 } from "hanzi-chai";
+import type { 求解器配置, 生成配置, 配置 } from "hanzi-chai";
 import { useAtomValue } from "jotai";
 import { load } from "js-yaml";
 import { nanoid } from "nanoid";
@@ -71,6 +71,20 @@ interface 优化结果 {
   分数: number;
 }
 
+/** libchai 只认识 `data.character_set` / `glyph_sources` 等少数字段，
+ *  网页侧的自造字形、字符补丁、字形运算在 sync 时会被静默丢掉，
+ *  优化结果里就只剩外壳。除决策（`form`）外一律沿用原配置。 */
+const 合并优化结果 = (原: 生成配置, 结果: 配置): 配置 => {
+  // generated_mapping_space 是 生成() 算出来的中间产物，不值得写回方案。
+  const 原配置 = { ...原 } as 配置 & { generated_mapping_space?: unknown };
+  delete 原配置.generated_mapping_space;
+  return {
+    ...原配置,
+    form: 结果.form,
+    optimization: 结果.optimization ?? 原配置.optimization,
+  };
+};
+
 export default function Optimizer() {
   const metaheuristic = useAtomValue(求解器原子);
   const [result, setResult] = useState<{ date: Date; config: 配置 }[]>([]);
@@ -105,7 +119,10 @@ export default function Optimizer() {
                 const date = new Date();
                 switch (data.type) {
                   case "better_solution": {
-                    const config: 配置 = load(data.config) as any;
+                    const config = 合并优化结果(
+                      input.配置,
+                      load(data.config) as 配置,
+                    );
                     setBestResult(config);
                     setBestMetric(data.metric);
                     setBestScore(data.score);
@@ -139,7 +156,9 @@ export default function Optimizer() {
                 }
               },
             );
-            setBestResult(load(finalResult.配置文件) as 配置);
+            setBestResult(
+              合并优化结果(input.配置, load(finalResult.配置文件) as 配置),
+            );
             setBestScore(finalResult.分数);
             notification.success({
               message: "优化已完成，请查看结果!",
