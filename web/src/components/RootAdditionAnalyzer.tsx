@@ -1734,22 +1734,18 @@ const 默认四表 = (maxLength: number): 评分表输入[] => [
     type: "single",
     top: 1500,
     weight: 26,
-    patterns: [
-      [3],
-      [0, 3],
-      [1, 3],
-      [2, 3],
-      [0, 1, 3],
-      [0, 2, 3],
-      [1, 2, 3],
-    ],
+    patterns: [[3], [0, 3], [1, 3], [2, 3], [0, 1, 3], [0, 2, 3], [1, 2, 3]],
   },
   {
     name: "二简拥挤",
     type: "single",
     top: 800,
     weight: 676,
-    patterns: [[2, 3], [0, 2, 3], [1, 2, 3]],
+    patterns: [
+      [2, 3],
+      [0, 2, 3],
+      [1, 2, 3],
+    ],
   },
 ];
 
@@ -1788,14 +1784,13 @@ function 评分表面板() {
                 全部（混排），口径与「统计一」的「类型」相同，缺省一字词。
               </p>
               <p>
-                统计前 N：只算这类词里频率最高的前 N 条，0 = 全算。字多的方案通常设成几百到一千五，免得低频词把分数淹没。
+                统计前 N：只算这类词里频率最高的前 N 条，0 =
+                全算。字多的方案通常设成几百到一千五，免得低频词把分数淹没。
               </p>
               <p>
                 空位模式：一行一组「哪几位相同」。例：「一二**」是前两码相同的那批字算一处拥挤；「*二**」是第二码相同的。想压哪种重码就加哪一行。
               </p>
-              <p>
-                权重：这样一处拥挤计多少分——越在意它，调得越大。
-              </p>
+              <p>权重：这样一处拥挤计多少分——越在意它，调得越大。</p>
             </div>
           }
         >
@@ -2098,7 +2093,6 @@ function 智能选根面板() {
   const 快照引用 = useRef<Record<string, any> | null>(null);
   const [结果, 设结果] = useState<搜索结果 | null>(null);
   const [错误, 设错误] = useState("");
-  const worker引用 = useRef<Worker | null>(null);
   // 预置归并筛死 / 手动指定字库找不到 等警告，点开始搜索后由核心上报，常驻显示到下次搜索。
   // 按"实际处理顺序"自然排列：按发生先后 push，渲染即顺序（不强行调序）。
   // `轮` = 判定发生在哪一轮（1 起）；null = 第 1 轮开始前就判死（注入期让位/成环/在册、初态越界、初次建池）。
@@ -2106,7 +2100,6 @@ function 智能选根面板() {
   const [归并失败提示, 设归并失败提示] = useState<
     { 文本: string; 轮: number | null }[]
   >([]);
-  useEffect(() => () => worker引用.current?.terminate(), []);
 
   const 表列表 = (配置 as 智能选根配置).statistics?.tables ?? [];
   const 键盘 = useAtomValue(键盘原子);
@@ -2258,9 +2251,12 @@ function 智能选根面板() {
     worker: Worker | null;
     空闲定时: ReturnType<typeof setTimeout> | undefined;
   };
-  const 挖掘池 = useRef<Record<挖掘池键, 挖掘池状态>>({
-    mine: { worker: null, 空闲定时: undefined },
-    组: { worker: null, 空闲定时: undefined },
+  /** 挖榜与组挖掘**共用一个 worker**：两者在同一个线程里任务串行、核心按材料版本复用。
+   *  以前一个池一个 worker，两个榜单都选上就是两份完整核心（注释口径各 ~575MB），
+   *  还没开始搜索就已经 1.15GB。队列本身支持 mine/组挖掘 混排，合并后内存只算一份。 */
+  const 挖掘池 = useRef<挖掘池状态>({
+    worker: null,
+    空闲定时: undefined,
   });
   /** 槽键 → 池：挖榜（只读核心，不碰基态）一个池，组挖掘（每个任务重设基态）另一个池 */
   const 池名 = (槽键: string): 挖掘池键 =>
@@ -2274,6 +2270,10 @@ function 智能选根面板() {
   /** 槽键（挖:复 / 组:0:复）→ 该槽当前任务 id */
   const 槽任务 = useRef<Map<string, string>>(new Map());
   const 挖掘任务序号 = useRef(0);
+  /** 点「停止」后暂时不自动重挖：刚 terminate 的搜索核心（~575MB）浏览器还没回收，
+   *  立刻重建挖掘核心就是两份峰值，必然炸。等几秒再放开，让旧核心先释放。 */
+  const 暂停挖掘 = useRef(false);
+  const [挖掘重试, 设挖掘重试] = useState(0);
   /** 引擎原料版本：form/analysis/statistics/data、词典、自定义元素任一换了引用就 +1。
    *  「autoselect 参数回写」只换配置外壳、不动这几个子对象，所以不会误判成换料
    *  （否则每改一个数字就白重建一次 4 秒的核心）。worker 用它判断核心能不能复用。 */
@@ -2303,93 +2303,188 @@ function 智能选根面板() {
       ...x,
       [键]: { ...(x[键] ?? { 进行中: false, 阶段: "", 结果: null }), ...补丁 },
     }));
-  /** 收掉某个池的 worker：核心连同它的榜一起没了，该池的槽位记录也一并作废。 */
-  const 收掉池 = (池键: 挖掘池键) => {
-    const 池 = 挖掘池.current[池键];
+  /** 收掉挖掘 worker（挖榜与组挖掘共用同一个）：核心连同两份榜一起没了，槽位记录也一并作废。
+   *  在跑任务必须在这里收尾，否则界面会永远停在「进行中」。 */
+  const 收掉挖掘 = () => {
+    const 池 = 挖掘池.current;
     clearTimeout(池.空闲定时);
     池.空闲定时 = undefined;
+    // 防抖定时器也要清：否则搜索开始 500ms 后它照样投任务，又懒建出一份核心。
+    // **清定时器必须同时把对应槽的「进行中」复位**——否则 effect 看到 进行中=true 就永远 continue，
+    // 字根表会一直停在「准备中」（2026-12-06 用户报的就是这个）。
+    for (const 模式 of Object.keys(挖榜定时引用.current)) {
+      clearTimeout(挖榜定时引用.current[模式]);
+      更新挖掘(模式 as "复" | "叶", { 进行中: false, 阶段: "" });
+    }
+    for (const 键 of Object.keys(组挖定时引用.current)) {
+      clearTimeout(组挖定时引用.current[键]);
+      更新组挖掘(键, { 进行中: false, 阶段: "" });
+    }
     池.worker?.terminate();
     池.worker = null;
-    for (const 槽键 of [...槽任务.current.keys()])
-      if (池名(槽键) === 池键) 槽任务.current.delete(槽键);
+    for (const 任务键 of [...挖掘在跑.current.mine, ...挖掘在跑.current.组]) {
+      const 槽键 = 任务键.split("#")[0]!;
+      if (槽键.startsWith("挖:"))
+        更新挖掘(槽键.slice(2) as "复" | "叶", { 进行中: false, 阶段: "" });
+      else 更新组挖掘(槽键.slice(2), { 进行中: false, 阶段: "" });
+    }
+    挖掘在跑.current.mine.clear();
+    挖掘在跑.current.组.clear();
+    槽任务.current.clear();
   };
 
-  /** 消息处理：任务键路由 + 空闲回收。worker 绑定时捕获这一版函数，依赖的都是稳定 setter / ref。 */
-  const 处理挖掘消息 = (池键: 挖掘池键, data: any) => {
+  /** 统一消息处理：挖掘任务按 `任务键` 路由；没有任务键的是搜索消息；`空闲` 触发回收。
+   *  worker 绑定时捕获这一版函数，依赖的都是稳定 setter / ref，不会用到过期 state。 */
+  const 处理消息 = (data: any) => {
     if (data.type === "空闲") {
-      // 队列空了再等 10 秒才 terminate：改「手动指定」是逐字输入的（500ms 防抖），
-      // 任务会接着来，不该每次重建核心；真的没人用了就 terminate，把这 ~575MB 还给浏览器
-      // （下次要挖再重建，与以前每次新建 worker 等价）。
-      const 池 = 挖掘池.current[池键];
+      const 池 = 挖掘池.current;
       clearTimeout(池.空闲定时);
+      // 队列空 = 挖榜/组挖掘/搜索都跑完了。等 10 秒再收核心：改「手动指定」是逐字输入的
+      // （500ms 防抖），任务会接着来，不该每次重建；真没人用了就把这 ~575MB 还给浏览器。
       池.空闲定时 = setTimeout(() => {
-        if (挖掘在跑.current[池键].size) return;
-        收掉池(池键);
+        if (挖掘在跑.current.mine.size || 挖掘在跑.current.组.size) return;
+        收掉挖掘();
       }, 10000);
       return;
     }
-    const 任务键: string = data.任务键 ?? "";
-    // 已取消／已结束任务的迟到消息一律丢弃（任务键带代次，同槽重发不会认错）
-    if (!任务键 || !挖掘在跑.current[池键].has(任务键)) return;
-    const 槽键 = 任务键.split("#")[0]!;
-    const 是挖 = 槽键.startsWith("挖:");
-    const 子键 = 槽键.slice(2);
-    const 收尾 = () => {
-      挖掘在跑.current[池键].delete(任务键);
-      if (槽任务.current.get(槽键) === 任务键) 槽任务.current.delete(槽键);
-    };
+
+    if (data.任务键) {
+      const 任务键: string = data.任务键;
+      const 槽键 = 任务键.split("#")[0]!;
+      const 池键 = 池名(槽键);
+      // 已取消／已结束任务的迟到消息一律丢弃（任务键带代次，同槽重发不会认错）
+      if (!挖掘在跑.current[池键].has(任务键)) return;
+      const 是挖 = 槽键.startsWith("挖:");
+      const 子键 = 槽键.slice(2);
+      const 收尾 = () => {
+        挖掘在跑.current[池键].delete(任务键);
+        if (槽任务.current.get(槽键) === 任务键) 槽任务.current.delete(槽键);
+      };
+      switch (data.type) {
+        case "阶段":
+          if (是挖) 更新挖掘(子键 as "复" | "叶", { 阶段: data.文本 });
+          else 更新组挖掘(子键, { 阶段: data.文本 });
+          break;
+        case "挖掘完成":
+          收尾();
+          更新挖掘(子键 as "复" | "叶", {
+            进行中: false,
+            阶段: "",
+            结果: data.结果,
+            按名: new Map<string, 挖掘结果项>(
+              data.结果.map((x: 挖掘结果项) => [x.名, x]),
+            ),
+          });
+          break;
+        case "组挖掘完成":
+          收尾();
+          更新组挖掘(子键, { 进行中: false, 阶段: "", 结果: data.结果 });
+          break;
+        case "错误":
+          收尾();
+          设错误(`${是挖 ? "字内部件挖掘" : "重码组挖掘"}失败: ${data.错误}`);
+          if (是挖) 更新挖掘(子键 as "复" | "叶", { 进行中: false });
+          else 更新组挖掘(子键, { 进行中: false });
+          break;
+      }
+      return;
+    }
+
+    // ---- 搜索消息（无任务键） ----
     switch (data.type) {
       case "阶段":
-        if (是挖) 更新挖掘(子键 as "复" | "叶", { 阶段: data.文本 });
-        else 更新组挖掘(子键, { 阶段: data.文本 });
+        设阶段(data.文本);
         break;
-      case "挖掘完成":
-        收尾();
-        更新挖掘(子键 as "复" | "叶", {
+      case "轮进度":
+        设进度({
+          已评: data.已评,
+          总数: data.总数,
+          最优: data.最优,
+          最优分: data.最优分,
+          变化: data.变化,
+        });
+        break;
+      case "轮": {
+        const 新 = [...轮日志引用.current, data.轮结果];
+        轮日志引用.current = 新;
+        设轮日志(新);
+        // worker 只回传增量：把「设/删」应用到主线程攒的那份映射上
+        const 变 = data.轮结果?.变更;
+        if (变) {
+          const 基 = 快照引用.current ?? {};
+          if (变.设) Object.assign(基, 变.设);
+          for (const k of 变.删 ?? []) delete 基[k];
+          快照引用.current = 基;
+        }
+        设进度(null);
+        break;
+      }
+      case "预置归并失败":
+        设归并失败提示((旧) => [
+          ...旧,
+          { 文本: data.文本, 轮: data.轮 ?? null },
+        ]);
+        break;
+      case "手动指定问题":
+        设归并失败提示((旧) => [...旧, { 文本: data.文本, 轮: null }]);
+        break;
+      case "可加根为空":
+        设可加根为空(data.说明 as string);
+        break;
+      // 建池时顺带挖到的榜：直接填进界面状态，搜索期间「查看候选」立即可用，
+      // 不用另排挖榜任务（这份结果本来就要算，同一份核心直接回传）
+      case "挖掘结果": {
+        const 模式 = data.模式 as "复" | "叶";
+        更新挖掘(模式, {
           进行中: false,
           阶段: "",
           结果: data.结果,
           按名: new Map<string, 挖掘结果项>(
-            data.结果.map((x: 挖掘结果项) => [x.名, x]),
+            (data.结果 as 挖掘结果项[]).map((x) => [x.名, x]),
           ),
         });
         break;
-      case "组挖掘完成":
-        收尾();
-        更新组挖掘(子键, { 进行中: false, 阶段: "", 结果: data.结果 });
+      }
+      case "组挖掘结果":
+        更新组挖掘(data.键 as string, {
+          进行中: false,
+          阶段: "",
+          结果: data.结果,
+        });
+        break;
+      case "完成":
+        设结果(data.结果);
+        设运行中(false);
+        设阶段(data.结果?.备注 ? `搜索完成（${data.结果.备注}）` : "搜索完成");
+        break;
+      case "已停止":
+        设结果(data.结果);
+        设运行中(false);
+        设阶段("已手动停止（当前结果仍可应用）");
         break;
       case "错误":
-        收尾();
-        设错误(`${是挖 ? "字内部件挖掘" : "重码组挖掘"}失败: ${data.错误}`);
-        if (是挖) 更新挖掘(子键 as "复" | "叶", { 进行中: false });
-        else 更新组挖掘(子键, { 进行中: false });
+        设错误(data.错误);
+        设运行中(false);
         break;
     }
   };
 
-  /** 取（或懒建）某个池的 worker。一个池一个实例，核心在池内按材料版本复用。 */
-  const 取池 = (池键: 挖掘池键): 挖掘池状态 => {
-    const 池 = 挖掘池.current[池键];
+  /** 取（或懒建）挖掘 worker。**全局只有一个**，挖榜与组挖掘共用，核心按材料版本复用。 */
+  const 取挖掘worker = (): 挖掘池状态 => {
+    const 池 = 挖掘池.current;
     clearTimeout(池.空闲定时);
     if (池.worker) return 池;
     const w = new Worker(
       new URL("../lib/智能选根.worker.ts", import.meta.url),
       { type: "module" },
     );
-    w.onmessage = ({ data }: { data: any }) => 处理挖掘消息(池键, data);
+    w.onmessage = ({ data }: { data: any }) => 处理消息(data);
     w.onerror = (e) => {
       设错误(
         `挖掘 Worker 加载/运行失败（${e.message || "无错误消息，多为页面版本过期"}）——请 Ctrl+Shift+R 强制刷新后重试`,
       );
-      // 整个池挂了：这个池在跑的任务按失败收尾，别让界面永远停在「进行中」
-      for (const 任务键 of 挖掘在跑.current[池键]) {
-        const 槽键 = 任务键.split("#")[0]!;
-        if (槽键.startsWith("挖:"))
-          更新挖掘(槽键.slice(2) as "复" | "叶", { 进行中: false });
-        else 更新组挖掘(槽键.slice(2), { 进行中: false });
-      }
-      挖掘在跑.current[池键].clear(); // 这个池的任务全死了，别留着 id 卡住「是否空闲」的判断
-      收掉池(池键);
+      // 整个 worker 挂了：所有在跑任务按失败收尾，别让界面永远停在「进行中」
+      收掉挖掘();
     };
     池.worker = w;
     return 池;
@@ -2399,10 +2494,9 @@ function 智能选根面板() {
   const 取消挖掘 = (槽键: string, 是挖: boolean) => {
     const 任务键 = 槽任务.current.get(槽键);
     if (任务键) {
-      const 池键 = 池名(槽键);
-      挖掘在跑.current[池键].delete(任务键);
+      挖掘在跑.current[池名(槽键)].delete(任务键);
       槽任务.current.delete(槽键);
-      挖掘池.current[池键].worker?.postMessage({ type: "取消", 任务键 });
+      挖掘池.current.worker?.postMessage({ type: "取消", 任务键 });
     }
     if (是挖) 更新挖掘(槽键.slice(2) as "复" | "叶", { ...空挖掘状态 });
     else 更新组挖掘(槽键.slice(2), { 进行中: false, 阶段: "", 结果: null });
@@ -2413,16 +2507,25 @@ function 智能选根面板() {
     const 任务键 = `${槽键}#${++挖掘任务序号.current}`;
     槽任务.current.set(槽键, 任务键);
     挖掘在跑.current[池键].add(任务键);
-    取池(池键).worker!.postMessage({ ...载荷, 任务键, 材料版本: 引擎版本 });
+    取挖掘worker().worker!.postMessage({ ...载荷, 任务键, 材料版本: 引擎版本 });
   };
   useEffect(
     () => () => {
-      收掉池("mine");
-      收掉池("组");
+      收掉挖掘();
     },
     [],
   );
+  // 用户主动改字根表 / 展开候选 → 解除「停止后暂停」，按需补挖。
+  // 停止本身不改这两项，所以不会误解除；不靠固定秒数猜浏览器回收时机。
   useEffect(() => {
+    暂停挖掘.current = false;
+    设挖掘重试((n) => n + 1);
+  }, [字根表, 展开规则]);
+  useEffect(() => {
+    // 搜索期间不挖：搜索核心已经占着 ~575MB，再建挖掘核心就是两份并存，大词库必炸。
+    // 搜索结束（运行中变 false）后 effect 重跑，没有结果的槽自动补挖。
+    // 点「停止」后暂停挖掘，直到用户主动改表/展开候选才恢复（见上面解除暂停的 effect）。
+    if (运行中 || 暂停挖掘.current) return;
     const 需要模式 = new Set<boolean>();
     for (const i of 展开规则) {
       const r = 字根表[i];
@@ -2478,7 +2581,7 @@ function 智能选根面板() {
       return;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [展开规则, 挖掘状态, 字根表, 手动指定白名单]);
+  }, [展开规则, 挖掘状态, 字根表, 手动指定白名单, 运行中, 挖掘重试]);
 
   // —— 重码组挖掘：规则×复/叶 各一个任务，但**都投给同一个共享 worker**（串行，见上） ——
   const [组挖掘状态, 设组挖掘状态] = useState<
@@ -2492,6 +2595,8 @@ function 智能选根面板() {
     >
   >({});
   useEffect(() => {
+    // 同「字内部件」：搜索期间不挖，结束后自动补；停止后也要等旧核心回收
+    if (运行中 || 暂停挖掘.current) return;
     for (let i = 0; i < 字根表.length; i++) {
       const r = 字根表[i];
       if (r?.类型 !== "重码组挖掘" || !展开规则.includes(i)) continue;
@@ -2542,9 +2647,12 @@ function 智能选根面板() {
       }, 500);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [展开规则, 组挖掘状态, 字根表]);
+  }, [展开规则, 组挖掘状态, 字根表, 运行中, 挖掘重试]);
 
   const 开始 = () => {
+    if (运行中) return;
+    // 新搜索不受「停止后暂停」影响
+    暂停挖掘.current = false;
     if (!占位安排) {
       设错误("请先填字根编码（多个用逗号分隔，第一个是默认）");
       return;
@@ -2672,97 +2780,22 @@ function 智能选根面板() {
         return;
       }
     }
-    // 搜索要独占一份引擎（实测常驻 ~575MB）：哪个池的队列空了就先把它收掉，别让几套引擎同时挂着。
-    // 有任务在跑的那个池不动——收了会立刻触发重挖（effect 看到槽空了就再投一次），等于白收。
-    for (const 池键 of ["mine", "组"] as const) {
-      if (挖掘在跑.current[池键].size === 0) 收掉池(池键);
-    }
-    // 先把上一轮的 worker 收掉：连点两次「开始」时旧 worker 会一直跑到收敛，
-    // 每份都是一个完整的引擎（~575MB），叠起来就是白占一份内存 + 抢 CPU。
-    worker引用.current?.terminate();
+    // 搜索也投给同一个 worker：队列串行，挖榜/组挖掘排在它前面，全程只有一份核心。
+    // 搜索建池时本来就要挖一遍，那份结果会复用核心缓存并回传给界面（查看候选零算力）。
     起始安排引用.current = 配置.form;
-    const worker = new Worker(
-      new URL("../lib/智能选根.worker.ts", import.meta.url),
-      {
-        type: "module",
-      },
-    );
-    worker引用.current = worker;
     设轮日志([]);
     轮日志引用.current = [];
-    快照引用.current = null;
+    // 主线程自己攒一份完整映射：worker 每轮只回传增量（设/删），不传整份快照
+    快照引用.current = { ...起始mapping };
     设结果(null);
     设错误("");
     设可加根为空("");
     设运行中(true);
     设进度(null);
     设阶段("启动 Worker……");
-    worker.onmessage = ({ data }: { data: any }) => {
-      switch (data.type) {
-        case "阶段":
-          设阶段(data.文本);
-          break;
-        case "轮进度":
-          设进度({
-            已评: data.已评,
-            总数: data.总数,
-            最优: data.最优,
-            最优分: data.最优分,
-            变化: data.变化,
-          });
-          break;
-        case "轮": {
-          const 新 = [...轮日志引用.current, data.轮结果];
-          轮日志引用.current = 新;
-          设轮日志(新);
-          if (data.轮结果?.mapping) 快照引用.current = data.轮结果.mapping;
-          设进度(null);
-          break;
-        }
-        case "预置归并失败":
-          设归并失败提示((旧) => [
-            ...旧,
-            { 文本: data.文本, 轮: data.轮 ?? null },
-          ]);
-          break;
-        case "手动指定问题":
-          设归并失败提示((旧) => [...旧, { 文本: data.文本, 轮: null }]);
-          break;
-        case "可加根为空":
-          设可加根为空(data.说明 as string);
-          break;
-        case "完成":
-          设结果(data.结果);
-          设运行中(false);
-          设阶段(
-            data.结果?.备注 ? `搜索完成（${data.结果.备注}）` : "搜索完成",
-          );
-          worker.terminate();
-          break;
-        case "已停止":
-          设结果(data.结果);
-          设运行中(false);
-          设阶段("已手动停止（当前结果仍可应用）");
-          worker.terminate();
-          break;
-        case "错误":
-          设错误(data.错误);
-          设运行中(false);
-          worker.terminate();
-          break;
-      }
-    };
-    worker.onerror = (e) => {
-      设错误(
-        `Worker 加载/运行失败（${e.message || "无错误消息，多为页面版本过期，请 Ctrl+Shift+R 强刷"}）`,
-      );
-      设运行中(false);
-      // 出错分支以前不 terminate：这个 worker 里的核心（~575MB）会一直挂着，直到整页卸载
-      worker.terminate();
-      if (worker引用.current === worker) worker引用.current = null;
-    };
-    worker.postMessage({
+    取挖掘worker().worker!.postMessage({
       type: "start",
+      材料版本: 引擎版本,
       配置,
       内置字库数据: 取选根字库(),
       自定义元素集合: 自定义元素集,
@@ -2800,12 +2833,15 @@ function 智能选根面板() {
   // 据此合成部分结果——mapping 只含已完成的轮，正在评的轮还没应用故不计入，
   // 这样「应用到方案」能把已经选好的根落进方案。
   const 停止 = () => {
-    const w = worker引用.current;
-    w?.postMessage({ type: "stop" });
-    if (w) {
-      w.terminate();
-      worker引用.current = null;
-    }
+    // 搜索是同步长任务，stop 消息在它跑的时候处理不到；直接收掉整个 worker（队列一并作废）。
+    // 挖榜结果已经回传在 state 里，缺的槽之后会按需重挖。
+    // **停止后不自动重挖**：刚 terminate 的核心（~575MB）浏览器还没回收，effect 看到
+    // 运行中变 false 会立刻重建一份，两份峰值直接炸（2026-12-06 用户实测）。
+    // 浏览器没有「worker 内存已释放」的通知/查询接口，所以不猜时间：等你下次主动
+    // 展开候选或改字根表时再挖（见下方解除暂停的 effect）。
+    暂停挖掘.current = true;
+    挖掘池.current.worker?.postMessage({ type: "stop" });
+    收掉挖掘();
     设运行中(false);
     const 快照 = 快照引用.current;
     const 日志 = 轮日志引用.current;
@@ -3209,7 +3245,7 @@ function 智能选根面板() {
                           <Tag
                             color={
                               起始mapping[rk.名] === undefined && !同形
-                                ? "purple"
+                                ? "magenta"
                                 : "default"
                             }
                             style={{ cursor: "pointer" }}
@@ -3400,7 +3436,7 @@ function 智能选根面板() {
                                 ? "purple"
                                 : r.类型 === "手动指定"
                                   ? "cyan"
-                                  : "geekblue"
+                                  : "blue"
                           }
                           style={{ cursor: "pointer" }}
                         >
