@@ -73,13 +73,15 @@ interface 优化结果 {
 
 /** libchai 只认识 `data.character_set` / `glyph_sources` 等少数字段，
  *  网页侧的自造字形、字符补丁、字形运算在 sync 时会被静默丢掉，
- *  优化结果里就只剩外壳。除决策（`form`）外一律沿用原配置。 */
+ *  优化结果里就只剩外壳。除决策（`form`）外一律沿用原配置。
+ *  但 `info` 要以结果为准：libchai 会把 `version` 改成这一轮的时间戳。 */
 const 合并优化结果 = (原: 生成配置, 结果: 配置): 配置 => {
   // generated_mapping_space 是 生成() 算出来的中间产物，不值得写回方案。
   const 原配置 = { ...原 } as 配置 & { generated_mapping_space?: unknown };
   delete 原配置.generated_mapping_space;
   return {
     ...原配置,
+    info: { ...原配置.info, ...结果.info },
     form: 结果.form,
     optimization: 结果.optimization ?? 原配置.optimization,
   };
