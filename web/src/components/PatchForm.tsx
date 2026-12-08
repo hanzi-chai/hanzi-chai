@@ -6,9 +6,9 @@ import {
   ProFormSelect,
 } from "@ant-design/pro-components";
 import { Button } from "antd";
-import type { 字符 } from "hanzi-chai";
+import type { 字符, 字符数据补丁 } from "hanzi-chai";
 import { useAtomValue } from "jotai";
-import { useAddAtom, 字形自定义原子 } from "~/atoms";
+import { useAddAtom, useRemoveAtom, 字形自定义原子 } from "~/atoms";
 import GlyphSelect from "./GlyphSelect";
 import ProFormListMovable from "./ProFormListMovable";
 import SourceSelect from "./SourceSelect";
@@ -17,6 +17,7 @@ import { CharacterDisplay } from "./Utils";
 export default function PatchForm({ character }: { character: 字符 }) {
   const 字形自定义 = useAtomValue(字形自定义原子);
   const 设置字形自定义 = useAddAtom(字形自定义原子);
+  const 移除字形自定义 = useRemoveAtom(字形自定义原子);
   const 字符串 = character.获取名称();
   const 补丁列表 = 字形自定义[字符串] ?? [];
 
@@ -34,7 +35,12 @@ export default function PatchForm({ character }: { character: 字符 }) {
       autoFocusFirstInput
       initialValues={{ patches: 补丁列表 }}
       onFinish={async (values) => {
-        设置字形自定义(字符串, values.patches);
+        const patches: 字符数据补丁[] = values.patches ?? [];
+        if (patches.length === 0) {
+          移除字形自定义(字符串);
+        } else {
+          设置字形自定义(字符串, patches);
+        }
         return true;
       }}
     >
@@ -43,7 +49,7 @@ export default function PatchForm({ character }: { character: 字符 }) {
         alwaysShowItemLabel
         creatorRecord={() => ({
           type: "update",
-          glyph: 1,
+          id: 1,
           sources: ["G"],
         })}
       >
@@ -64,7 +70,7 @@ export default function PatchForm({ character }: { character: 字符 }) {
             {({ type }) => {
               if (type === "delete") return null;
               return (
-                <ProFormItem label="字形" name="glyph">
+                <ProFormItem label="字形" name="id">
                   <GlyphSelect className="w-32!" />
                 </ProFormItem>
               );

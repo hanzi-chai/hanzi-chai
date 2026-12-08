@@ -1,3 +1,4 @@
+import { ReloadOutlined } from "@ant-design/icons";
 import { Button, Checkbox, Flex, Popconfirm, Space, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import Table from "antd/es/table";
@@ -95,26 +96,39 @@ const CreateGlyph = ({ type }: { type: "component" | "compound" }) => {
   );
 };
 
-const DeleteGlyph = ({ id }: { id: number }) => {
+const DeleteOrResetGlyph = ({ id }: { id: number }) => {
   const 远程 = useAtomValue(远程原子);
   const [用户字形列表, set用户字形列表] = useAtom(用户字形列表原子);
   const [可编辑字形列表, set可编辑字形列表] = useAtom(可编辑字形列表原子);
-  return (
-    <DeleteButton
-      disabled={!远程 && !是用户字形(id)}
-      onClick={async () => {
-        if (!confirm(`确定删除字形 ${格式化字形ID(id)} 吗？`)) return;
-        if (远程) {
-          const res = await removeGlyph(id);
-          if (!errorFeedback(res)) {
-            set可编辑字形列表(可编辑字形列表.filter((x) => x.id !== id));
-          }
-        } else {
-          set用户字形列表(用户字形列表.filter((x) => x.id !== id));
-        }
-      }}
-    />
-  );
+  const 有自定义 = 用户字形列表.some((x) => x.id === id);
+  const 删除 = async () => {
+    if (!confirm(`确定删除字形 ${格式化字形ID(id)} 吗？`)) return;
+    if (远程) {
+      const res = await removeGlyph(id);
+      if (!errorFeedback(res)) {
+        set可编辑字形列表(可编辑字形列表.filter((x) => x.id !== id));
+      }
+    } else {
+      set用户字形列表(用户字形列表.filter((x) => x.id !== id));
+    }
+  };
+  const 重置 = () => {
+    set用户字形列表(用户字形列表.filter((x) => x.id !== id));
+  };
+  // 覆盖了系统字形的用户字形：图标换成重置，既是「已编辑」的标记，也用来还原
+  if (!远程 && 有自定义 && !是用户字形(id)) {
+    return (
+      <Tooltip title="重置为默认字形">
+        <Button
+          shape="circle"
+          type="text"
+          icon={<ReloadOutlined className="text-orange-500!" />}
+          onClick={重置}
+        />
+      </Tooltip>
+    );
+  }
+  return <DeleteButton disabled={!远程 && !有自定义} onClick={删除} />;
 };
 
 const ReplaceGlyph = ({ id }: { id: number }) => {
@@ -394,7 +408,7 @@ export default function GlyphTable() {
         <Space>
           <EditOrRedrawGraph id={record.id} trigger={<Button>编辑</Button>} />
           <ReplaceGlyph id={record.id} />
-          <DeleteGlyph id={record.id} />
+          <DeleteOrResetGlyph id={record.id} />
         </Space>
       ),
       filters: [
@@ -424,7 +438,6 @@ export default function GlyphTable() {
         <CharacterGlyphSwitcher />
         <GlyphAlgebraForm />
         <CreateGlyph type="component" />
-        <CreateGlyph type="compound" />
         <CreateGlyph type="compound" />
       </Flex>
       <Table<字形>

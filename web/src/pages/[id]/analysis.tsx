@@ -26,6 +26,7 @@ import {
   格式化字形ID,
   获取注册表,
   type 过滤器参数,
+  笔画,
   部件,
   部件字根,
   默认分类器,
@@ -156,9 +157,10 @@ const AnalysisResults = ({ filter }: { filter: 过滤器参数 }) => {
   const 过滤器 = new 字符字形过滤器(filter);
   const 决策空间 = useAtomValueUnwrapped(强类型决策空间原子);
   const [只显示自定义, 设置只显示自定义] = useState(false);
-  const 是必要字根 = (e: 字根元素) => {
+  const 是必要字根 = (e: 字根元素 | 字根) => {
+    const 元素 = e instanceof 部件字根 ? e.元素 : e;
     return (
-      决策.get(e) && (决策空间.get(e) ?? []).every((x) => x.value !== null)
+      决策.get(元素) && (决策空间.get(元素) ?? []).every((x) => x.value !== null)
     );
   };
   const 部件分析内容: (NonNullable<CollapseProps["items"]>[number] & {
@@ -167,8 +169,13 @@ const AnalysisResults = ({ filter }: { filter: 过滤器参数 }) => {
   const 复合体分析内容: NonNullable<CollapseProps["items"]> = [];
   let 需拆分部件数 = 0;
   for (const [部件, 分析] of 部件分析结果) {
-    if (分析.字根序列.length === 1) continue;
-    需拆分部件数++;
+    if (分析.字根序列.length === 1) {
+      const 字根 = 分析.字根序列[0]!;
+      if (字根 instanceof 笔画) continue;
+      if (过滤必要字根 && 是必要字根(字根)) continue;
+    } else {
+      需拆分部件数++;
+    }
     if (!过滤器.过滤字形(部件, 字库)) continue;
     if (
       只显示自定义 &&
