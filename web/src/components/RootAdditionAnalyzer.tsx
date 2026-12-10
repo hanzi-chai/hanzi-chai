@@ -71,11 +71,7 @@ import {
 } from "~/atoms";
 import ElementSelect from "~/components/ElementSelect";
 import CharacterSelect from "~/components/RootCandidateSelect";
-import {
-  CharacterDisplay,
-  DeleteButton,
-  ElementDisplay,
-} from "~/components/Utils";
+import { DeleteButton, ElementDisplay } from "~/components/Utils";
 import Value from "~/components/Value";
 import { 按分隔拆分 } from "~/lib/分隔";
 import { 汇总字频 } from "~/lib/字频";
@@ -2365,21 +2361,35 @@ function 智能选根面板() {
           if (是挖) 更新挖掘(子键 as "复" | "叶", { 阶段: data.文本 });
           else 更新组挖掘(子键, { 阶段: data.文本 });
           break;
-        case "挖掘完成":
+        case "挖掘完成": {
           收尾();
+          // 同一份材料下所有规则挖出的榜完全相同：worker 只算一次、只回传一次，
+          // 这里按签名共享同一个数组，避免每条规则各存一份带字列表的大表。
+          if (data.结果 && data.签名) 挖结果池.current.set(data.签名, data.结果);
+          const 挖结果 =
+            (data.结果 ??
+              (data.签名 ? 挖结果池.current.get(data.签名) : undefined) ??
+              null) as 挖掘结果项[] | null;
           更新挖掘(子键 as "复" | "叶", {
             进行中: false,
             阶段: "",
-            结果: data.结果,
-            按名: new Map<string, 挖掘结果项>(
-              data.结果.map((x: 挖掘结果项) => [x.名, x]),
-            ),
+            结果: 挖结果,
+            按名: 挖结果 ? 取按名(挖结果) : null,
           });
           break;
-        case "组挖掘完成":
+        }
+        case "组挖掘完成": {
           收尾();
-          更新组挖掘(子键, { 进行中: false, 阶段: "", 结果: data.结果 });
+          // 同一份基态下组/根榜对所有规则完全相同：worker 只算一次、只回传一次，
+          // 这里按签名复用同一个对象，几百条规则挂在 state 上其实只占一份内存。
+          if (data.结果 && data.签名) 组结果池.current.set(data.签名, data.结果);
+          const 组结果 =
+            data.结果 ??
+            (data.签名 ? 组结果池.current.get(data.签名) : undefined) ??
+            null;
+          更新组挖掘(子键, { 进行中: false, 阶段: "", 结果: 组结果 });
           break;
+        }
         case "错误":
           收尾();
           设错误(`${是挖 ? "字内部件挖掘" : "重码组挖掘"}失败: ${data.错误}`);
@@ -2594,6 +2604,40 @@ function 智能选根面板() {
       }
     >
   >({});
+  /** 组挖掘结果池：同一份基态下所有重码组规则算出的组/根榜完全相同，
+   *  worker 只算一次、只回传一次，这里按签名共享同一个对象——上千条规则也只是同一份数据。 */
+  const 组结果池 = useRef(
+    new Map<string, { 组: 重码组信息[]; 根: 重码根候选[] }>(),
+  );
+  /** 挖榜（字内部件）结果池：结果只由「字库 + 白名单 + 允许复合体」决定，
+   *  方案里其它参数都动不了它——上百条规则挖的是同一份，这里按签名共享同一个对象。 */
+  const 挖结果池 = useRef(new Map<string, 挖掘结果项[]>());
+  /** 同一个结果对象只建一次「名→项」索引（各规则共享结果时不必各建一张 Map）。 */
+  const 按名缓存 = useRef(new WeakMap<挖掘结果项[], Map<string, 挖掘结果项>>());
+  const 取按名 = (结果: 挖掘结果项[]) => {
+    let m = 按名缓存.current.get(结果);
+    if (!m) {
+      m = new Map(结果.map((x) => [x.名, x]));
+      按名缓存.current.set(结果, m);
+    }
+    return m;
+  };
+  /** 评分表变了才重挖组挖掘：重码组的成员与分离收益都由评分表决定；
+   *  字根表（展开规则）变化不影响组挖掘结果，旧榜保留着直接看。 */
+  const 评分表串引用 = useRef("");
+  useEffect(() => {
+    const 串 = JSON.stringify(表列表);
+    if (评分表串引用.current && 评分表串引用.current !== 串) {
+      设组挖掘状态((x) => {
+        const 新: typeof x = {};
+        for (const [键, 值] of Object.entries(x))
+          新[键] = { ...值, 进行中: false, 阶段: "", 结果: null };
+        return 新;
+      });
+      组结果池.current.clear();
+    }
+    评分表串引用.current = 串;
+  }, [表列表]);
   useEffect(() => {
     // 同「字内部件」：搜索期间不挖，结束后自动补；停止后也要等旧核心回收
     if (运行中 || 暂停挖掘.current) return;
@@ -3192,10 +3236,7 @@ function 智能选根面板() {
                   Math.floor(r.根止 ?? 状态.结果.根.length),
                 );
                 const 名额 = 根止 - 根起 + 1;
-                const 显示项: {
-                  rk: (typeof 状态.结果.根)[number];
-                  同形?: string;
-                }[] = [];
+                const 显示项: { rk: (typeof 状态.结果.根)[number] }[] = [];
                 let 可用数 = 0;
                 for (
                   let k = 根起 - 1;
@@ -3204,11 +3245,12 @@ function 智能选根面板() {
                 ) {
                   const rk = 状态.结果.根[k]!;
                   const 同形 = 同形已有根(rk.名);
-                  if (起始mapping[rk.名] === undefined && !同形) 可用数++;
-                  显示项.push({ rk, 同形 });
+                  if (同形) continue; // 与已加字根同形的不显示
+                  if (起始mapping[rk.名] === undefined) 可用数++;
+                  显示项.push({ rk });
                 }
                 const 已生效数 = 显示项.filter(
-                  ({ rk, 同形 }) => 起始mapping[rk.名] === undefined && !同形,
+                  ({ rk }) => 起始mapping[rk.名] === undefined,
                 ).length;
                 return (
                   // 「注」放进滚动区，与下面「字频范围/字内部件」同一套结构：滚轮一推，
@@ -3220,9 +3262,9 @@ function 智能选根面板() {
                     </Typography.Text>
                     <Typography.Text type="secondary" className="w-full!">
                       已生效 {已生效数} 个，表内 {显示项.length}{" "}
-                      个（灰=已在方案或与已有根同形，同形者不会入池），点字形看它出现在哪些字/词里：
+                      个（灰=已在方案），点字形看它出现在哪些字/词里：
                     </Typography.Text>
-                    {显示项.map(({ rk, 同形 }, ri) => {
+                    {显示项.map(({ rk }, ri) => {
                       return (
                         <Popover
                           key={ri}
@@ -3233,34 +3275,21 @@ function 智能选根面板() {
                                 出现于 {字词数(rk.字列表)}：
                               </div>
                               {rk.字列表.join("、")}
-                              {同形 && (
-                                <div className="text-gray-500 mt-1">
-                                  {富文本(`与已有根「${同形}」字形完全相同`)}
-                                  ，加根搜索不会把它单独入池
-                                </div>
-                              )}
                             </div>
                           }
                         >
                           <Tag
                             color={
-                              起始mapping[rk.名] === undefined && !同形
+                              起始mapping[rk.名] === undefined
                                 ? "magenta"
                                 : "default"
                             }
                             style={{ cursor: "pointer" }}
                           >
-                            {笔顺索引.名到字符.get(rk.名) ? (
-                              <CharacterDisplay
-                                character={笔顺索引.名到字符.get(rk.名)}
-                              />
-                            ) : (
-                              <span>{rk.名}</span>
-                            )}
+                            {富文本(rk.名)}
                             <span className="text-xs ml-1 opacity-70">
                               {/* 得分 = 可消除的重码伤害 = 预估能减少的总分，与轨迹同号（−） */}
                               {变化显示(rk.得分).文本}
-                              {同形 ? 富文本(`·与「${同形}」同形`) : ""}
                             </span>
                           </Tag>
                         </Popover>
@@ -3291,7 +3320,6 @@ function 智能选根面板() {
                   名: string;
                   标注: string;
                   在方案: boolean;
-                  同形?: string;
                   字列表?: string[];
                 }[] = [];
                 if (r.类型 === "手动指定") {
@@ -3311,19 +3339,17 @@ function 智能选根面板() {
                     const 字符 = 笔顺索引.名到字符.get(ch);
                     const 项 = 状态.按名?.get(ch);
                     const 同形 = 同形已有根(ch);
+                    if (同形) continue; // 与已加字根同形的不显示
                     成员.push({
                       名: ch,
                       标注: 字符
                         ? 已有.has(ch)
                           ? "已在方案"
-                          : 同形
-                            ? `${项?.次数 ?? 0}字·与「${同形}」同形`
-                            : `${项?.次数 ?? 0}字`
+                          : `${项?.次数 ?? 0}字`
                         : 名称映射?.has(ch)
                           ? "名称元素"
                           : "不在字库",
                       在方案: 已有.has(ch),
-                      同形,
                       字列表: 项?.字列表,
                     });
                   }
@@ -3340,13 +3366,13 @@ function 智能选根面板() {
                     const [w, f] = 排名单[k]!;
                     if (!笔顺索引.名到串.has(w) || 保护.has(w)) continue;
                     const 同形 = 同形已有根(w);
+                    if (同形) continue; // 与已加字根同形的不显示
                     const 在方案 = 已有.has(w);
-                    if (!在方案 && !同形) 可用数++;
+                    if (!在方案) 可用数++;
                     成员.push({
                       名: w,
-                      标注: 同形 ? `频${f}·与「${同形}」同形` : `频${f}`,
+                      标注: `频${f}`,
                       在方案,
-                      同形,
                       字列表: 状态.按名?.get(w)?.字列表,
                     });
                   }
@@ -3368,40 +3394,31 @@ function 智能选根面板() {
                   ) {
                     const c = 状态.结果[k]!;
                     const 同形 = 同形已有根(c.名);
+                    if (同形) continue; // 与已加字根同形的不显示
                     const 在方案 = 已有.has(c.名);
-                    if (!在方案 && !同形) 可用数++;
+                    if (!在方案) 可用数++;
                     成员.push({
                       名: c.名,
-                      标注: 同形
-                        ? `${c.次数}字·与「${同形}」同形`
-                        : `${c.次数}字`,
+                      标注: `${c.次数}字`,
                       在方案,
-                      同形,
                       字列表: c.字列表,
                     });
                   }
                 }
-                // 不灰 = 既不在方案、也不与已有根同形，这几个才会真正入池，即「已生效」
-                const 已生效数 = 成员.filter(
-                  (m) => !m.在方案 && !m.同形,
-                ).length;
+                // 不灰 = 不在方案，这几个才会真正入池，即「已生效」
+                const 已生效数 = 成员.filter((m) => !m.在方案).length;
                 return (
                   <div className="ml-6 mt-1 max-h-44 overflow-y-auto flex flex-wrap gap-1 items-start bg-gray-50 p-1">
                     <Typography.Text type="secondary" className="w-full!">
                       已生效 {已生效数} 个，表内 {成员.length}{" "}
-                      个（灰=已在方案或与已有根同形，同形者不会入池），点字形看它出现在哪些字里：
+                      个（灰=已在方案），点字形看它出现在哪些字里：
                     </Typography.Text>
                     {成员.map((m) => (
                       <Popover
                         key={m.名}
                         trigger="click"
                         content={
-                          m.同形 && !m.在方案 ? (
-                            <div className="text-gray-500">
-                              {富文本(`与已有根「${m.同形}」字形完全相同`)}
-                              ，加根搜索不会把它单独入池
-                            </div>
-                          ) : m.字列表 ? (
+                          m.字列表 ? (
                             <div className="max-w-120 max-h-80 overflow-y-auto">
                               <div className="font-medium mb-1">
                                 出现于 {m.字列表.length} 字：
@@ -3430,7 +3447,7 @@ function 智能选根面板() {
                       >
                         <Tag
                           color={
-                            m.在方案 || m.同形
+                            m.在方案
                               ? "default"
                               : r.类型 === "字内部件"
                                 ? "purple"
@@ -3440,13 +3457,7 @@ function 智能选根面板() {
                           }
                           style={{ cursor: "pointer" }}
                         >
-                          {笔顺索引.名到字符.get(m.名) ? (
-                            <CharacterDisplay
-                              character={笔顺索引.名到字符.get(m.名)}
-                            />
-                          ) : (
-                            <span>{m.名}</span>
-                          )}
+                          {富文本(m.名)}
                           <span className="text-xs ml-1 opacity-70">
                             {富文本(m.标注)}
                           </span>
@@ -3609,14 +3620,9 @@ function 智能选根面板() {
                     };
                     const L = 解侧(等分[0]!);
                     const R = 解侧(等分[1]!);
-                    const 字形 = (名: string, key: string) => {
-                      const 字符 = 笔顺索引.名到字符.get(名);
-                      return 字符 ? (
-                        <CharacterDisplay key={key} character={字符} />
-                      ) : (
-                        <span key={key}>{名}</span>
-                      );
-                    };
+                    const 字形 = (名: string, key: string) => (
+                      <span key={key}>{富文本(名)}</span>
+                    );
                     return (
                       <Tag key={i} style={{ cursor: "default" }}>
                         {字形(L.名, `${i}L`)}

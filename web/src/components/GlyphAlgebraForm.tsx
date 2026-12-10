@@ -4,128 +4,151 @@ import {
   ProFormItem,
 } from "@ant-design/pro-components";
 import { Button, Dropdown, Flex } from "antd";
-import type {
-  IDVariable,
-  OperatorVariable,
-  字形拼写运算,
-  模式,
+import {
+  type IDVariable,
+  type OperatorVariable,
+  格式化字形ID,
+  type 字符,
+  type 字形拼写运算,
+  type 模式,
 } from "hanzi-chai";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { type ReactNode, useRef } from "react";
-import { 字形拼写运算列表原子 } from "~/atoms";
+import { 字形拼写运算列表原子, 字形字符映射原子 } from "~/atoms";
 import GlyphSelect from "./GlyphSelect";
 import OperatorSelect from "./OperatorSelect";
 import ProFormListMovable from "./ProFormListMovable";
-import { MinusButton, PlusButton } from "./Utils";
+import { CharacterDisplay, MinusButton, PlusButton } from "./Utils";
 
-function serialize(模式: 模式): ReactNode {
-  if (typeof 模式 === "number") return <span>{模式}</span>;
+function serialize(
+  模式: 模式,
+  映射: Map<number, Set<字符>>,
+): ReactNode {
+  if (typeof 模式 === "number") {
+    const 字符 = 映射.get(模式)?.values().next().value;
+    return 字符 ? (
+      <CharacterDisplay character={字符} />
+    ) : (
+      <span>{格式化字形ID(模式)}</span>
+    );
+  }
   if ("variable" in 模式)
     return "①②③④⑤⑥⑦⑧⑨⑩"[模式.variable - 1] || `{${模式.variable}}`;
   return (
     <>
       {模式.operator}
-      {模式.references.map((operand) => serialize(operand))}
+      {模式.references.map((operand) => serialize(operand, 映射))}
     </>
   );
 }
 
 const 示例列表: 字形拼写运算[] = [
-  // {
-  //   type: "xform",
-  //   from: {
-  //     operator: "⿱",
-  //     references: ["艹", { operator: "⿰", references: ["氵", { id: 1 }] }],
-  //   },
-  //   to: { operator: "⿸", references: ["\uE820", { id: 1 }] },
-  // },
-  // {
-  //   from: {
-  //     operator: "⿰",
-  //     references: ["月", { operator: "⿱", references: ["龹", { id: 1 }] }],
-  //   },
-  //   to: { operator: "⿸", references: ["\uEBE1", { id: 1 }] },
-  // },
-  // {
-  //   from: {
-  //     operator: "⿰",
-  //     references: ["方", { operator: "⿱", references: ["\uE078", { id: 1 }] }],
-  //   },
-  //   to: { operator: "⿸", references: ["\uE823", { id: 1 }] },
-  // },
-  // {
-  //   from: {
-  //     operator: "⿰",
-  //     references: [{ operator: "⿱", references: ["匕", { id: 1 }] }, "页"],
-  //   },
-  //   to: { operator: "⿹", references: ["\uE874", { id: 1 }] },
-  // },
-  // {
-  //   from: {
-  //     operator: "⿰",
-  //     references: [{ operator: "⿱", references: ["\uE032", { id: 1 }] }, "殳"],
-  //   },
-  //   to: { operator: "⿹", references: ["\uE873", { id: 1 }] },
-  // }, // 字框无一
-  // {
-  //   from: {
-  //     operator: "⿰",
-  //     references: [{ operator: "⿱", references: ["\uE04B", { id: 1 }] }, "殳"],
-  //   },
-  //   to: { operator: "⿹", references: ["\uE872", { id: 1 }] },
-  // }, // 字框
-  // {
-  //   from: {
-  //     operator: "⿱",
-  //     references: [
-  //       "吂",
-  //       { operator: "⿲", references: ["月", { id: 1 }, "凡"] },
-  //     ],
-  //   },
-  //   to: { operator: "⿵", references: ["\uE834", { id: 1 }] },
-  // },
-  // {
-  //   from: {
-  //     operator: "⿲",
-  //     references: [
-  //       "彳",
-  //       { operator: "⿳", references: ["山", "一", { id: 1 }] },
-  //       "攵",
-  //     ],
-  //   },
-  //   to: { operator: "⿵", references: ["\uE824", { id: 1 }] },
-  // }, // 微字框
-  // {
-  //   from: {
-  //     operator: "⿲",
-  //     references: [
-  //       "彳",
-  //       { operator: "⿱", references: ["山", { id: 1 }] },
-  //       "攵",
-  //     ],
-  //   },
-  //   to: { operator: "⿵", references: ["\uEBC2", { id: 1 }] },
-  // }, // 微字框无一
-  // {
-  //   from: { operator: "⿲", references: ["王", { id: 1 }, "王"] },
-  //   to: { operator: "⿴", references: ["玨", { id: 1 }] },
-  // },
-  // {
-  //   from: { operator: "⿲", references: ["弓", { id: 1 }, "弓"] },
-  //   to: { operator: "⿴", references: ["弜", { id: 1 }] },
-  // },
-  // {
-  //   from: { operator: "⿲", references: ["\uE0C9", { id: 1 }, "辛"] },
-  //   to: { operator: "⿴", references: ["辡", { id: 1 }] },
-  // },
-  // {
-  //   from: { operator: "⿲", references: ["彳", { id: 1 }, "亍"] },
-  //   to: { operator: "⿴", references: ["行", { id: 1 }] },
-  // },
-  // {
-  //   from: { operator: "⿳", references: ["亠", { id: 1 }, "\uE0B7"] },
-  //   to: { operator: "⿴", references: ["\uE80A", { id: 1 }] },
-  // },
+  {
+    from: {
+      operator: "⿱",
+      references: [533, { operator: "⿰", references: [686, { variable: 1 }] }],
+    },
+    to: { operator: "⿸", references: [574019, { variable: 1 }] },
+  },
+  {
+    from: {
+      operator: "⿰",
+      references: [946, { operator: "⿱", references: [1393, { variable: 1 }] }],
+    },
+    to: { operator: "⿸", references: [304508, { variable: 1 }] },
+  },
+  {
+    from: {
+      operator: "⿰",
+      references: [33038, { operator: "⿱", references: [308, { variable: 1 }] }],
+    },
+    to: { operator: "⿸", references: [286981, { variable: 1 }] },
+  },
+  {
+    from: {
+      operator: "⿰",
+      references: [
+        { operator: "⿱", references: [340, { variable: 1 }] },
+        631040,
+      ],
+    },
+    to: { operator: "⿹", references: [87320, { variable: 1 }] },
+  },
+  {
+    // 字框无一
+    from: {
+      operator: "⿰",
+      references: [
+        { operator: "⿱", references: [135428, { variable: 1 }] },
+        65819,
+      ],
+    },
+    to: { operator: "⿹", references: [324610, { variable: 1 }] },
+  },
+  {
+    // 字框
+    from: {
+      operator: "⿰",
+      references: [
+        { operator: "⿱", references: [5157, { variable: 1 }] },
+        65819,
+      ],
+    },
+    to: { operator: "⿹", references: [324868, { variable: 1 }] },
+  },
+  {
+    from: {
+      operator: "⿱",
+      references: [
+        123502,
+        { operator: "⿲", references: [946, { variable: 1 }, 672] },
+      ],
+    },
+    to: { operator: "⿵", references: [881668, { variable: 1 }] },
+  },
+  {
+    from: {
+      operator: "⿲",
+      references: [
+        638,
+        { operator: "⿳", references: [609, 0, { variable: 1 }] },
+        16904,
+      ],
+    },
+    to: { operator: "⿵", references: [247607, { variable: 1 }] },
+  },
+  {
+    // 微字框无一
+    from: {
+      operator: "⿲",
+      references: [
+        638,
+        { operator: "⿱", references: [609, { variable: 1 }] },
+        16904,
+      ],
+    },
+    to: { operator: "⿵", references: [247334, { variable: 1 }] },
+  },
+  {
+    from: { operator: "⿲", references: [775, { variable: 1 }, 775] },
+    to: { operator: "⿴", references: [393985, { variable: 1 }] },
+  },
+  {
+    from: { operator: "⿲", references: [714, { variable: 1 }, 714] },
+    to: { operator: "⿴", references: [234009, { variable: 1 }] },
+  },
+  {
+    from: { operator: "⿲", references: [33826, { variable: 1 }, 33825] },
+    to: { operator: "⿴", references: [656900, { variable: 1 }] },
+  },
+  {
+    from: { operator: "⿲", references: [638, { variable: 1 }, 515] },
+    to: { operator: "⿴", references: [246272, { variable: 1 }] },
+  },
+  {
+    from: { operator: "⿳", references: [366, { variable: 1 }, 957] },
+    to: { operator: "⿴", references: [33573, { variable: 1 }] },
+  },
 ];
 
 const getDummyTransformer = (): 字形拼写运算 => {
@@ -197,6 +220,7 @@ const PatternEditor: React.FC<{
 
 export default function GlyphAlgebraForm() {
   const [algebra, setAlgebra] = useAtom(字形拼写运算列表原子);
+  const 字形字符映射 = useAtomValue(字形字符映射原子);
   const formRef = useRef<ProFormInstance>(undefined);
 
   return (
@@ -233,14 +257,18 @@ export default function GlyphAlgebraForm() {
               key: index,
               label: (
                 <span className="flex flex-nowrap leading-none">
-                  {serialize(示例.from)} → {serialize(示例.to)}
+                  {serialize(示例.from, 字形字符映射)} →{" "}
+                  {serialize(示例.to, 字形字符映射)}
                 </span>
               ),
             })),
             onClick: ({ key }) => {
               const 示例 = 示例列表[Number(key)];
+              // 读表单当前值，连续插入才能叠加而不是互相覆盖
+              const 当前: 字形拼写运算[] =
+                formRef.current?.getFieldsValue()?.content ?? algebra;
               formRef.current?.setFieldsValue({
-                content: [...algebra, 示例],
+                content: [...当前, 示例],
               });
             },
           }}

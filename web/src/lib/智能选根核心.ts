@@ -204,12 +204,12 @@ export function 挖掘切片候选(
   // 快筛若按原始名计数，会把「靠退化器等价才能匹配」的候选误杀（实测 土 少记 192 字，全是虫部）。
   const 等价名 = (f: string) => ((退化器 as any).feature?.[f] as string) ?? f;
 
-  // 1) 候选形状 = 全字库每字符的主字形。部件按「同形」归并（签名快筛 → 双向切片互测定案），
-  //    每类取「最该当根」者为代表（见 根优先度：常用字优先，康熙部首/部首补充垫底）；
-  //    复合体逐名独立（身份按字形对象判，见 2a）。
+  // 1) 候选形状 = 全字库每字符的主字形；复合体逐名独立（身份按字形对象判，见 2a）。
+  //    这里**不做同形合并**：同形的唯一判据是扫描后的「可拆指纹」（字 + 切片位掩码），
+  //    扫描前一概保留，避免互测误判把真根吞掉。
   type 代表项 = { 字形: any; 名: string; 频: number };
   const 复合代表 = new Map<string, 代表项>();
-  const 部件按签名 = new Map<string, 代表项[]>();
+  const 部件代表: 代表项[] = [];
   for (const { 字符, 字形列表 } of 选根字形(字库)) {
     const 字形 = 字形列表?.[0];
     if (!字形) continue;
@@ -223,60 +223,12 @@ export function 挖掘切片候选(
       "",
     );
     if (分类串.length < 2) continue; // 单笔画 = 笔画根，恒可用
-    // 复合体：逐名独立候选（宁多勿错），不做空壳过滤（复合体没有逐笔笔画列表），
-    // 匹配按字形对象身份判（见 2a）——不用笔画串，否则结构不同的同笔画复合体会混成一个
     if (复) {
       复合代表.set(`复#${名}`, { 字形, 名, 频: 频率表.get(名) ?? -1 });
       continue;
     }
-    // 部件：无真实笔画列表的空壳字形不作为候选
     if ((笔画列表?.length ?? 0) < 2) continue;
-    const 键 = 字形同形键(字形)!;
-    const 项: 代表项 = { 字形, 名, 频: 频率表.get(名) ?? -1 };
-    const 同键 = 部件按签名.get(键);
-    if (同键) 同键.push(项);
-    else 部件按签名.set(键, [项]);
-  }
-  // 同形归并：签名相同只说明「笔画名与拓扑类型一致」，匹配器还有几何校验，
-  // 「人/入」「目/且」「口/囗」「土/士」都是签名相同却互切不出——必须按官方口径
-  // （双向切片互测）再分家，否则一个根会被另一个顶掉、永远进不了池。
-  // 注意「同形」**不传递**：土≡⼟、⼟≡⼠、⼠≡士，但土≢士。所以不能用并查集求传递闭包，
-  // 否则 土 又会被 士 的类吞掉；改为「按频度降序星形聚类」——每个成员只与已有类的**代表**
-  // 互测，通过就归入代表（频度最高的那个真字），不通过就自成一类。
-  // **两类例外不参与合并（2026-10-26）**：
-  //  ① 名字在 特殊字根名 里 —— 官方 验证特殊字根 按名字分流做几何校验，同形变体的切片能力并不相同
-  //     （土 只认土，⼟/U+F000 土士通吃），合并就等于把"通吃"这份能力丢掉；
-  //  ② 名字在 强制独立 里 —— 用户手动点名的根，外形相同也可能是方案里两个不同的根，没人能替他判断。
-  const 部件代表: 代表项[] = [];
-  for (const 组 of 部件按签名.values()) {
-    if (组.length === 1) {
-      部件代表.push(组[0]!);
-      continue;
-    }
-    // 代表按「当根合适度」排，而不是频度：同形组里先把常用字选成代表，
-    // 康熙部首/部首补充这类只在没有更好的时候才轮到（见 根优先度）。
-    const 码点 = (名: string) =>
-      名.length === 1 ? 名.codePointAt(0)! : 0x10ffff;
-    const 排好 = [...组].sort(
-      (a, b) =>
-        根优先度(a.名, 频率表) - 根优先度(b.名, 频率表) ||
-        b.频 - a.频 ||
-        码点(a.名) - 码点(b.名),
-    );
-    const 类: 代表项[] = [];
-    const 自成一类 = new Set<string>();
-    for (const x of 排好) {
-      if (是特殊字根(x.字形) || 强制独立.has(x.名)) {
-        自成一类.add(x.名);
-        类.push(x);
-        continue;
-      }
-      const 命中 = 类.find(
-        (r) => !自成一类.has(r.名) && 部件同形(r.字形, x.字形, 退化器),
-      );
-      if (!命中) 类.push(x);
-    }
-    部件代表.push(...类);
+    部件代表.push({ 字形, 名, 频: 频率表.get(名) ?? -1 });
   }
   const 部件候选: {
     字根: 部件字根;
@@ -311,17 +263,39 @@ export function 挖掘切片候选(
   };
   for (const c of 部件候选) c.掩码 = 位掩码(c.计数) as any;
 
-  const 累计 = new Map<string, { 次数: number; 字集: Set<string> }>();
-  const 记 = (名: string, 字: string) => {
+  // 可拆指纹：不只看「拆出哪些字」，还看「在这个字里用哪种切片位掩码」。
+  // 两路 32 位散列（不同种子）压碰撞概率，顺序无关（各自按加法累加）。
+  const 累计 = new Map<
+    string,
+    { 次数: number; 字集: Set<string>; 指纹1: number; 指纹2: number }
+  >();
+  const 混合 = (字: string, 掩码: number, 种子: number) => {
+    let h = 种子;
+    for (let i = 0; i < 字.length; i++) {
+      h ^= 字.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    h ^= (掩码 + 0x9e3779b9) >>> 0;
+    return Math.imul(h, 2246822519) >>> 0;
+  };
+  const 记 = (名: string, 字: string, 切片: number[]) => {
     let e = 累计.get(名);
     if (!e) {
-      e = { 次数: 0, 字集: new Set<string>() };
+      e = { 次数: 0, 字集: new Set<string>(), 指纹1: 0, 指纹2: 0 };
       累计.set(名, e);
     }
     if (!e.字集.has(字)) {
       e.字集.add(字);
       e.次数++;
     }
+    let h1 = 0;
+    let h2 = 0;
+    for (const 掩码 of 切片) {
+      h1 = (h1 + 混合(字, 掩码, 0x811c9dc5)) >>> 0;
+      h2 = (h2 + 混合(字, 掩码, 0x1000193)) >>> 0;
+    }
+    e.指纹1 = (e.指纹1 + h1) >>> 0;
+    e.指纹2 = (e.指纹2 + h2) >>> 0;
   };
 
   // 2a) 复合候选：按字形**对象身份**精确匹配（分析字的字形树里存在同一个复合体实例）。
@@ -356,7 +330,7 @@ export function 挖掘切片候选(
     }
     for (const [g, 字集] of 复合命中) {
       for (const 名 of 候选对象.get(g) ?? []) {
-        for (const 字 of 字集) 记(名, 字);
+        for (const 字 of 字集) 记(名, 字, [-1]);
       }
     }
   }
@@ -419,21 +393,59 @@ export function 挖掘切片候选(
           break;
         }
       if (!包含) continue;
-      if ((L as 部件).生成二进制切片列表(c.字根, 退化器).length === 0) continue;
-      for (const w of 字列表) 记(c.名, w);
+      const 切片 = (L as 部件).生成二进制切片列表(c.字根, 退化器);
+      if (切片.length === 0) continue;
+      for (const w of 字列表) 记(c.名, w, 切片);
     }
   }
 
   const 结果 = [...累计.entries()]
-    .map(([名, { 次数, 字集 }]) => ({ 名, 次数, 字列表: [...字集] }))
+    .map(([名, { 次数, 字集, 指纹1, 指纹2 }]) => ({
+      名,
+      次数,
+      字列表: [...字集],
+      指纹: `${指纹1.toString(36)}|${指纹2.toString(36)}`,
+    }))
     .sort((a, b) => b.次数 - a.次数);
+  // 4) 真同形合并：按「次数|指纹」分组，组内只留根优先度最优的一个。
+  //    保底：指纹相同只是「可能同集」，合并前再逐元素验一次字集（防散列碰撞）。
+  const 删 = new Set<string>();
+  {
+    const 子 = new Map<string, typeof 结果>();
+    for (const r of 结果) {
+      const k = `${r.次数}|${r.指纹}`;
+      const e = 子.get(k);
+      if (e) e.push(r);
+      else 子.set(k, [r]);
+    }
+    for (const 同 of 子.values()) {
+      if (同.length < 2) continue;
+      同.sort(
+        (a, b) =>
+          根优先度(a.名, 频率表) - 根优先度(b.名, 频率表) ||
+          b.次数 - a.次数,
+      );
+      const 代表 = 同[0]!;
+      const 代表集 = new Set(代表.字列表);
+      for (const x of 同.slice(1)) {
+        if (
+          x.字列表.length !== 代表.字列表.length ||
+          !x.字列表.every((c) => 代表集.has(c))
+        )
+          continue;
+        if (强制独立.has(x.名)) continue;
+        删.add(x.名);
+      }
+    }
+  }
+  const 合并后 = 删.size ? 结果.filter((r) => !删.has(r.名)) : 结果;
   let 层 = 挖掘缓存.get(字库);
   if (!层) {
     层 = new Map();
     挖掘缓存.set(字库, 层);
   }
-  层.set(缓存键, 结果);
-  return 结果;
+  层.set(缓存键, 合并后);
+  return 合并后;
 }
 
 export interface 重码组信息 {
@@ -854,6 +866,9 @@ export class 智能选根核心 {
   private 组装试算?: ReturnType<typeof 创建静态选根组装>;
   private 基态条目: 组装条目[] = [];
   private 覆盖 = new Set<string>();
+  /** 基态条目数。词版（六万词）下每评一个候选就重建「读音覆盖」要几万条字符串，
+   *  条目数没变说明没有字词被拆丢，直接沿用基态覆盖即可，不必重建。 */
+  private 基态条目数 = 0;
   private 表组: { 值: number }[] = [];
   private 总分基 = 0;
   private 根数惩罚?: string;
@@ -943,15 +958,18 @@ export class 智能选根核心 {
       ? undefined
       : 组装选根方案(方案, 试算 && { dynamic: false, value: 试算.分析 });
     const 取条目 = () => 组装?.条目 ?? 全量条目!;
-    const 覆盖 = 全量条目
-      ? new Set(
-          全量条目.flatMap(({ 词, 拼音来源列表 }) =>
-            拼音来源列表.map((拼音) =>
-              JSON.stringify([词.map((字) => 字.获取名称()), 拼音]),
+    // 覆盖集只在「条目数变了」时才重建：条目少了必然有字词被拆丢，必须拦；
+    // 数目不变时沿用基态那份，免得每个候选都把六万词重新拼一遍字符串（词版爆内存的主因）。
+    const 覆盖 =
+      全量条目 && 全量条目.length !== this.基态条目数
+        ? new Set(
+            全量条目.flatMap(({ 词, 拼音来源列表 }) =>
+              拼音来源列表.map((拼音) =>
+                JSON.stringify([词.map((字) => 字.获取名称()), 拼音]),
+              ),
             ),
-          ),
-        )
-      : this.覆盖;
+          )
+        : this.覆盖;
     if (全量条目 && [...this.覆盖].some((key) => !覆盖.has(key))) {
       throw new Error("此变体会使部分条目失去编码");
     }
@@ -981,6 +999,7 @@ export class 智能选根核心 {
     this.基态条目 = score.取条目();
     score.采用();
     this.覆盖 = score.覆盖;
+    this.基态条目数 = score.条目数;
     this.表组 = score.表;
     this.总分基 = score.总分;
   }
