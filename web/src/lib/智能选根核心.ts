@@ -263,39 +263,35 @@ export function 挖掘切片候选(
   };
   for (const c of 部件候选) c.掩码 = 位掩码(c.计数) as any;
 
-  // 可拆指纹：不只看「拆出哪些字」，还看「在这个字里用哪种切片位掩码」。
-  // 两路 32 位散列（不同种子）压碰撞概率，顺序无关（各自按加法累加）。
+  // 可拆口径：不只看「拆出哪些字」，还看「在这个字里用哪种切片位掩码」。
+  // 两个根若对每个字都落在同一组掩码上，就是完全相同的东西——这里把原始掩码留下来，
+  // 合并时逐字精确比对，**不做散列**（旧的加法散列有结构性碰撞，见第 4 步注释）。
   const 累计 = new Map<
     string,
-    { 次数: number; 字集: Set<string>; 指纹1: number; 指纹2: number }
-  >();
-  const 混合 = (字: string, 掩码: number, 种子: number) => {
-    let h = 种子;
-    for (let i = 0; i < 字.length; i++) {
-      h ^= 字.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
+    {
+      次数: number;
+      字集: Set<string>;
+      /** 字 → 该字上命中的全部切片掩码（可能来自多个叶子，按次累积）。合并判据就是它。 */
+      掩码: Map<string, number[]>;
     }
-    h ^= (掩码 + 0x9e3779b9) >>> 0;
-    return Math.imul(h, 2246822519) >>> 0;
-  };
+  >();
   const 记 = (名: string, 字: string, 切片: number[]) => {
     let e = 累计.get(名);
     if (!e) {
-      e = { 次数: 0, 字集: new Set<string>(), 指纹1: 0, 指纹2: 0 };
+      e = {
+        次数: 0,
+        字集: new Set<string>(),
+        掩码: new Map<string, number[]>(),
+      };
       累计.set(名, e);
     }
     if (!e.字集.has(字)) {
       e.字集.add(字);
       e.次数++;
     }
-    let h1 = 0;
-    let h2 = 0;
-    for (const 掩码 of 切片) {
-      h1 = (h1 + 混合(字, 掩码, 0x811c9dc5)) >>> 0;
-      h2 = (h2 + 混合(字, 掩码, 0x1000193)) >>> 0;
-    }
-    e.指纹1 = (e.指纹1 + h1) >>> 0;
-    e.指纹2 = (e.指纹2 + h2) >>> 0;
+    const 旧掩码 = e.掩码.get(字);
+    if (旧掩码) 旧掩码.push(...切片);
+    else e.掩码.set(字, 切片.slice());
   };
 
   // 2a) 复合候选：按字形**对象身份**精确匹配（分析字的字形树里存在同一个复合体实例）。
@@ -309,29 +305,68 @@ export function 挖掘切片候选(
       if (名称) 名称.push(名);
       else 候选对象.set(字形, [名]);
     }
-    const 复合命中 = new Map<any, Set<string>>(); // 复合体对象 → 分析字集
+    // 复合体的「切片」= 它在分析字里占用的**笔画索引**（0 起，按该字的扁平笔顺）。
+    // 不能统一记 -1：总 = ⿱(兑字头, 心) 里「总」占 1~9 笔、「兑字头」只占 1~5 笔，
+    // 两者可拆字集相同，只有保留笔画索引才能把它们分开（2026-12-11 用户指出）。
+    // 索引按 合并笔画顺序 的同一套重放算：父的 笔画列表 定顺序，from/to 是切片。
+    const 笔画数 = (g: any): number => g.标准笔顺?.length ?? 0;
+    const 复合命中 = new Map<any, Map<string, number[]>>(); // 复合体对象 → 字 → 笔画索引
     for (const 字符 of 汉字集合) {
       const 字形 = 字库.查询字符的字形(字符)?.[0];
       if (!字形) continue;
       const 名 = 字符.获取名称();
-      const walk = (g: any) => {
-        if (是部件(g)) return;
-        if (候选对象.has(g)) {
-          let e = 复合命中.get(g);
-          if (!e) {
-            e = new Set();
-            复合命中.set(g, e);
-          }
-          e.add(名);
+      const 总笔画 = 笔画数(字形);
+      const 记录 = (g: any, 起: number, 长: number) => {
+        if (!候选对象.has(g)) return;
+        const 掩码: number[] = [];
+        for (let j = 0; j < 长; j++) {
+          const G = 起 + j;
+          if (G >= 0 && G < 总笔画) 掩码.push(G);
         }
-        for (const 子 of g.部分列表 ?? []) walk(子);
+        let m = 复合命中.get(g);
+        if (!m) {
+          m = new Map();
+          复合命中.set(g, m);
+        }
+        const 旧 = m.get(名);
+        if (旧) m.set(名, [...new Set([...旧, ...掩码])]);
+        else m.set(名, 掩码);
       };
-      walk(字形);
+      if (!是部件(字形)) 记录(字形, 0, 总笔画);
+      // g 的局部笔画 i 映射到全局 起始 + (i - 偏移)
+      const walk = (g: any, 起始: number, 偏移: number) => {
+        if (是部件(g)) return;
+        const 部分 = g.部分列表 ?? [];
+        const 条目 = g.笔画列表?.length
+          ? g.笔画列表
+          : 部分.map((_: unknown, i: number) => ({ index: i }));
+        let 局部 = 0;
+        for (const e of 条目) {
+          // 内联笔画（不是对某个部分的引用）在扁平顺序里占一笔
+          if (typeof (e as any).index !== "number") {
+            局部 += 1;
+            continue;
+          }
+          const 子 = 部分[(e as any).index];
+          if (!子) continue;
+          const 长 = 笔画数(子);
+          const from = (e as any).from ?? 0;
+          const to = Math.min((e as any).to ?? 长 - 1, 长 - 1);
+          const len = Math.max(0, to - from + 1);
+          if (!len) continue;
+          const 全局起 = 起始 + 局部 - 偏移;
+          if (!是部件(子)) {
+            记录(子, 全局起, len);
+            walk(子, 全局起, from);
+          }
+          局部 += len;
+        }
+      };
+      if (!是部件(字形)) walk(字形, 0, 0);
     }
-    for (const [g, 字集] of 复合命中) {
-      for (const 名 of 候选对象.get(g) ?? []) {
-        for (const 字 of 字集) 记(名, 字, [-1]);
-      }
+    for (const [g, 命中] of 复合命中) {
+      for (const 名 of 候选对象.get(g) ?? [])
+        for (const [字, 掩码] of 命中) 记(名, 字, 掩码);
     }
   }
 
@@ -400,41 +435,61 @@ export function 挖掘切片候选(
   }
 
   const 结果 = [...累计.entries()]
-    .map(([名, { 次数, 字集, 指纹1, 指纹2 }]) => ({
+    .map(([名, { 次数, 字集 }]) => ({
       名,
       次数,
       字列表: [...字集],
-      指纹: `${指纹1.toString(36)}|${指纹2.toString(36)}`,
     }))
     .sort((a, b) => b.次数 - a.次数);
-  // 4) 真同形合并：按「次数|指纹」分组，组内只留根优先度最优的一个。
-  //    保底：指纹相同只是「可能同集」，合并前再逐元素验一次字集（防散列碰撞）。
+  // 4) 真同形合并：按「可拆字集 + 每个字上的切片掩码」**精确判等，完全不用散列**。
+  //    用户口径（2026-12-10）：能拆的字一模一样、且在每个字里占的笔画位置一样，才是同一个根。
+  //    土/士 字集不同各自保留；总（1~9 笔）与兑字头（1~5 笔）掩码不同也各自保留。
+  //    旧法用「双 32 位加法散列」分桶，实测两个毛病：
+  //      ① 结构性碰撞：同一对字 + 相邻掩码（30/29、59/28、31/15），两通道的和都相等，
+  //         若不逐项复核就会错并（实测 6 对）；
+  //      ② 桶里的「代表」可能属于另一个字集，同类的根互相错过（实测漏并 2 对）。
+  //    现在：分组键=排序后的精确字列表；组内按「字 + 掩码」签名再分同根类（传递分组）；
+  //    类内只保留根优先度最优的一个。零碰撞、可传递（2026-12-11）。
+  /** 候选的「同根签名」：字 → 该字上命中的全部掩码（排序后）。同字集 + 同签名 = 同一个根。 */
+  const 同根签名 = (名: string) => {
+    const ma = 累计.get(名)?.掩码;
+    if (!ma) return "";
+    return [...ma.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map(([字, arr]) => `${字}:${[...arr].sort((p, q) => p - q).join(",")}`)
+      .join(";");
+  };
   const 删 = new Set<string>();
   {
     const 子 = new Map<string, typeof 结果>();
     for (const r of 结果) {
-      const k = `${r.次数}|${r.指纹}`;
+      const k = [...r.字列表].sort().join("\u0001");
       const e = 子.get(k);
       if (e) e.push(r);
       else 子.set(k, [r]);
     }
     for (const 同 of 子.values()) {
       if (同.length < 2) continue;
-      同.sort(
-        (a, b) =>
-          根优先度(a.名, 频率表) - 根优先度(b.名, 频率表) ||
-          b.次数 - a.次数,
-      );
-      const 代表 = 同[0]!;
-      const 代表集 = new Set(代表.字列表);
-      for (const x of 同.slice(1)) {
-        if (
-          x.字列表.length !== 代表.字列表.length ||
-          !x.字列表.every((c) => 代表集.has(c))
-        )
-          continue;
-        if (强制独立.has(x.名)) continue;
-        删.add(x.名);
+      // 组内再按「字 + 掩码」精确分同根类：必须传递地分组，不能只跟一个代表比——
+      // 代表恰好是另一个掩码时，组里两个真正相同的根会互相错过。
+      const 类 = new Map<string, typeof 结果>();
+      for (const r of 同) {
+        const sig = 同根签名(r.名);
+        const e = 类.get(sig);
+        if (e) e.push(r);
+        else 类.set(sig, [r]);
+      }
+      for (const 同根 of 类.values()) {
+        if (同根.length < 2) continue;
+        同根.sort(
+          (a, b) =>
+            根优先度(a.名, 频率表) - 根优先度(b.名, 频率表) ||
+            b.次数 - a.次数,
+        );
+        for (const x of 同根.slice(1)) {
+          if (强制独立.has(x.名)) continue;
+          删.add(x.名);
+        }
       }
     }
   }

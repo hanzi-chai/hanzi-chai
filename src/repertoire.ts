@@ -514,6 +514,13 @@ class 字库 {
   }
 
   校验自定义映射(自定义元素集合: Record<string, 自定义分析>) {
+    // 响亮报错：worker 载荷一旦漏了 Object.fromEntries，传进来的就是 [类别, 映射] 数组。
+    // 数组的 Object.entries 全是下标，类别名对不上（如 结构码），编码会静默走另一分支——
+    // 实测手动分析 3555.67 / 自动搜索 4240.18 就差在这。宁可炸，也不要静默算错。
+    if (Array.isArray(自定义元素集合))
+      throw new Error(
+        "自定义元素集合必须是 {类别: {字: 元素列表}} 的对象，收到的是 [类别, 映射] 数组（调用方漏了 Object.fromEntries）",
+      );
     const 自定义分析映射: 自定义分析映射 = new Map();
     const 自定义元素映射 = new Map<string, 自定义元素[]>();
     for (const [类别, 映射] of Object.entries(自定义元素集合)) {
