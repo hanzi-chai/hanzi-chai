@@ -4,6 +4,7 @@
  */
 export interface Env {
   CHAI: D1Database;
+  SNAPSHOTS: R2Bucket;
   REFERENCE: KVNamespace;
   JWT_KEY: string;
 }

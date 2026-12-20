@@ -233,6 +233,7 @@ data:
     - from: {operator: ⿳, references: [0x002bb, 0x00175, 0x00262]}
       to: {operator: ⿱, references: [0x3a110, 0x00262]}
   fusion:
+    - 0x00907 # 兼：按整字笔顺取形
     - 0x014cc # 丞：按独体字笔顺取形
     - 0x04202 # 少：按独体字笔顺取形
     - 0x1940c # 卣：按独体字笔顺取形

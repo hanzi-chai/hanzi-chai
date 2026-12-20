@@ -13,3 +13,10 @@ database_id = "241850ca-f3d4-465a-b365-2dc489841ea1"
 
 [observability.logs]
 enabled = true
+
+[[r2_buckets]]
+binding = "SNAPSHOTS"
+bucket_name = "chai"
+
+[triggers]
+crons = ["*/5 * * * *"]

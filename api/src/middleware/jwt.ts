@@ -1,7 +1,7 @@
 import { error, type IRequest } from "itty-router";
 import type { Ctx, Env } from "../dto/context";
 import { Claims } from "../dto/jwt";
-import { UserRole } from "../dto/users";
+import { UserRole, UserState } from "../dto/users";
 import { Err, ErrCode, Ok, type Result } from "../error/error";
 import { UserModel } from "../model/users";
 
@@ -52,7 +52,11 @@ export async function authorizedAdmin(
 ): Promise<any> {
   // 从上下文中取出用户ID, 并验证管理员身份
   const userModel = await UserModel.byId(env, ctx.UserId);
-  if (!Ok(userModel) || userModel.role === UserRole.Normal) {
+  if (
+    !Ok(userModel) ||
+    userModel.state !== UserState.Normal ||
+    userModel.role === UserRole.Normal
+  ) {
     return error(403, new Err(ErrCode.PermissionDenied, "权限不足"));
   }
 

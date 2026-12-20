@@ -32,6 +32,18 @@ export function createClient(getToken: TokenProvider) {
       init.body = JSON.stringify(payload);
     }
     const res = await fetch(endpoint + slug, init);
+    if (
+      method === "GET" &&
+      token &&
+      res.headers.get("X-Snapshot-Pending") === "1"
+    ) {
+      // 管理脚本可能基于整库快照继续增删，不能把上一版当成刚写入的版本。
+      await res.body?.cancel();
+      return {
+        err: "SnapshotPending",
+        msg: "字库快照正在更新，请稍后再读取整库",
+      };
+    }
     const result = (await res.json()) as R | 后端错误;
     return result;
   }

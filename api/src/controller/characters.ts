@@ -3,6 +3,7 @@ import type { IRequest } from "itty-router";
 import type { Env } from "../dto/context";
 import { 读取字符, 读取字符删除, 读取字符批量 } from "../dto/requests";
 import { Err, ErrCode, Ok } from "../error/error";
+import { 读取快照 } from "../snapshots";
 
 const table = "characters";
 
@@ -32,10 +33,7 @@ function 转模型(数据: 字符数据): 字符模型 {
 
 /** GET:/characters */
 export async function List(_request: Request, env: Env) {
-  const { results } = await env.CHAI.prepare(
-    `SELECT unicode, tygf, gb2312, glyphs FROM ${table}`,
-  ).all<字符模型>();
-  return results.map(转数据);
+  return 读取快照(env, "characters");
 }
 
 /** GET:/characters/:unicode */

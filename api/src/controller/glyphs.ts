@@ -1,6 +1,9 @@
 import {
+  字形归部检索,
   type 字形数据,
-  type 字符数据,
+  字形溢出表,
+  溢出字形终点,
+  溢出字形起点,
   type 矢量图形数据,
   type 结构描述字符,
   规划新增字形ID,
@@ -17,7 +20,7 @@ import {
   读取替换ID,
 } from "../dto/requests";
 import { Err, ErrCode, Ok } from "../error/error";
-import type { 字符模型 } from "./characters";
+import { 读取快照 } from "../snapshots";
 
 const table = "glyphs";
 
@@ -54,10 +57,7 @@ function 转模型(数据: 字形写入) {
 
 /** GET:/glyphs */
 export async function List(_request: Request, env: Env) {
-  const { results } = await env.CHAI.prepare(
-    `SELECT * FROM ${table}`,
-  ).all<字形模型>();
-  return results.map(转数据);
+  return 读取快照(env, "glyphs");
 }
 
 /** GET:/enclosure-outlines */
@@ -83,14 +83,57 @@ export async function Info(request: IRequest, env: Env) {
   return 转数据(res);
 }
 
+// 冻结区连续。缺口也必须视为动态溢出，所以只跳过连续的前缀。
+function 动态起点() {
+  let id = 溢出字形起点;
+  while (字形溢出表[id.toString(16)]) id++;
+  return id;
+}
+const 起点 = 动态起点();
+
+async function 分配编号(env: Env, body: 字形写入[]) {
+  // 只加载本批及动态溢出字形依赖的实际引用树。UNION 同时防止循环引用无限递归。
+  const roots = body.flatMap((g) => g.references?.map((r) => r.id) ?? []);
+  const { results } = await env.CHAI.prepare(`
+    WITH RECURSIVE tree(id) AS (
+      SELECT value FROM json_each(?)
+      UNION SELECT id FROM glyphs WHERE id BETWEEN ? AND ?
+      UNION SELECT json_extract(j.value, '$.id')
+        FROM tree t JOIN glyphs g ON g.id=t.id, json_each(g."references") j
+    )
+    SELECT g.* FROM glyphs g JOIN tree t ON g.id=t.id
+  `)
+    .bind(JSON.stringify(roots), 起点, 溢出字形终点)
+    .all<字形模型>();
+  const existing = results.map(转数据);
+  const pending = body.map((item, i) => ({ ...item, id: -i - 1 }) as 字形数据);
+  const lookup = new 字形归部检索([...existing, ...pending]);
+  const groups = new Set(
+    pending.map((g) => {
+      const { radical_number, stroke_bucket } = lookup.获取编号分组(g.id);
+      return radical_number * 16 + stroke_bucket;
+    }),
+  );
+  // 分配器只需要对应分组已占用的最大 ID，其余组不会参与本批追加。
+  const peaks = await env.CHAI.prepare(`
+    SELECT * FROM glyphs WHERE id IN (
+      SELECT (SELECT max(id) FROM glyphs WHERE id BETWEEN value*256 AND value*256+255)
+      FROM json_each(?)
+    )
+  `)
+    .bind(JSON.stringify([...groups]))
+    .all<字形模型>();
+  const known = new Set(existing.map((g) => g.id));
+  for (const row of peaks.results)
+    if (!known.has(row.id)) existing.push(转数据(row));
+  return 规划新增字形ID(existing, body);
+}
+
 async function createGlyphs(env: Env, body: 字形写入[]): Promise<number[]> {
   if (!body.length) return [];
   // 分配只读取本次快照；并发写入导致主键冲突时重新读取并整批分配。
   for (let attempt = 0; ; attempt++) {
-    const { results } = await env.CHAI.prepare(
-      `SELECT * FROM ${table}`,
-    ).all<字形模型>();
-    const allocations = 规划新增字形ID(results.map(转数据), body);
+    const allocations = await 分配编号(env, body);
     const statement = env.CHAI.prepare(
       `INSERT INTO ${table} (id, name, type, operator, \`references\`, strokes) VALUES (?, ?, ?, ?, ?, ?)`,
     );
@@ -197,84 +240,47 @@ export async function UpdateBatch(request: IRequest, env: Env) {
   return true;
 }
 
-async function prepareReferenceSet(env: Env): Promise<Set<number>> {
-  // 检查是否被 characters 表的 glyphs 字段引用
-  const allCharacters = await env.CHAI.prepare(
-    `SELECT * FROM characters`,
-  ).all<字符模型>();
-
-  // 检查是否被 glyphs 表的 references 字段引用
-  const allGlyphs = await env.CHAI.prepare(
-    `SELECT * from ${table}`,
-  ).all<字形模型>();
-
-  const referenceSet = new Set<number>();
-  for (const character of allCharacters.results) {
-    const glyphs = JSON.parse(character.glyphs) as 字符数据["glyphs"];
-    for (const glyph of glyphs) {
-      referenceSet.add(glyph.id);
-    }
-  }
-  for (const glyph of allGlyphs.results) {
-    if (!glyph.references) continue;
-    const references =
-      (JSON.parse(glyph.references) as 字形数据["references"]) ?? [];
-    for (const ref of references) {
-      referenceSet.add(ref.id);
-    }
-  }
-  return referenceSet;
-}
-
-/** DELETE:/glyphs/:id */
-export async function Delete(request: IRequest, env: Env) {
-  const id = 解析字形ID(request.params.id);
-  if (id === undefined) return new Err(ErrCode.ParamInvalid, "ID不正确");
-
-  const referenceSet = await prepareReferenceSet(env);
-  if (referenceSet.has(id)) {
-    return new Err(
-      ErrCode.DataDeleteFailed,
-      "删除失败：该字形被其他字形或字符引用",
-    );
-  }
-
+async function 删除字形(env: Env, ids: number[]) {
+  // 条件与删除在同一条 SQL 内，任一 ID 被引用时整批不删。
+  const args = JSON.stringify(ids);
+  const blocked =
+    "SELECT target FROM glyph_usage WHERE target IN (SELECT value FROM json_each(?1)) LIMIT 1";
   try {
-    await env.CHAI.prepare(`DELETE FROM ${table} WHERE id=?`).bind(id).run();
+    const result = await env.CHAI.prepare(`
+      DELETE FROM glyphs WHERE id IN (SELECT value FROM json_each(?1))
+        AND NOT EXISTS (${blocked})
+    `)
+      .bind(args)
+      .run();
+    if (!result.meta.changes) {
+      const hit = await env.CHAI.prepare(blocked)
+        .bind(args)
+        .first<{ target: number }>();
+      if (hit)
+        return new Err(
+          ErrCode.DataDeleteFailed,
+          `删除失败：字形 ${hit.target} 被其他字形或字符引用`,
+        );
+    }
+    return true;
   } catch (err) {
     return new Err(
       ErrCode.DataDeleteFailed,
       `删除失败（${(err as Error).message}）`,
     );
   }
-  return true;
+}
+
+export async function Delete(request: IRequest, env: Env) {
+  const id = 解析字形ID(request.params.id);
+  if (id === undefined) return new Err(ErrCode.ParamInvalid, "ID不正确");
+  return 删除字形(env, [id]);
 }
 
 export async function DeleteBatch(request: IRequest, env: Env) {
   const body = await 读取字形删除(request);
   if (!Ok(body)) return body;
-  const { ids } = body;
-
-  const referenceSet = await prepareReferenceSet(env);
-  for (const id of ids) {
-    if (referenceSet.has(id)) {
-      return new Err(
-        ErrCode.DataDeleteFailed,
-        `删除失败：字形 ${id} 被其他字形或字符引用`,
-      );
-    }
-  }
-
-  try {
-    const statement = env.CHAI.prepare(`DELETE FROM ${table} WHERE id=?`);
-    await env.CHAI.batch(ids.map((id) => statement.bind(id)));
-  } catch (err) {
-    return new Err(
-      ErrCode.DataDeleteFailed,
-      `批量删除失败（${(err as Error).message}）`,
-    );
-  }
-  return true;
+  return 删除字形(env, body.ids);
 }
 
 export async function DeleteAll(_request: IRequest, env: Env) {
@@ -295,66 +301,27 @@ export async function ReplaceId(request: IRequest, env: Env) {
   if (!Ok(body)) return body;
   const { oldId, newId } = body;
   if (oldId === newId) return true;
-
-  // 更新 characters 表的 glyphs 字段
-  const { results: chars } = await env.CHAI.prepare(
-    `SELECT unicode, glyphs FROM characters WHERE glyphs LIKE ? OR glyphs LIKE ?`,
-  )
-    .bind(`%"id":${oldId},%`, `%"id":${oldId}}%`)
-    .all<{ unicode: number; glyphs: string }>();
-  if (chars?.length) {
-    const stmt = env.CHAI.prepare(
-      `UPDATE characters SET glyphs=? WHERE unicode=?`,
-    );
-    const batch = chars
-      .map((c) => {
-        const parsed: { id: number; sources: string[] }[] = JSON.parse(
-          c.glyphs,
-        );
-        let changed = false;
-        for (const item of parsed) {
-          if (item.id === oldId) {
-            item.id = newId;
-            changed = true;
-          }
-        }
-        return changed ? stmt.bind(JSON.stringify(parsed), c.unicode) : null;
-      })
-      .filter((statement) => statement !== null);
-    if (batch.length) await env.CHAI.batch(batch);
+  if (
+    !(await env.CHAI.prepare("SELECT 1 FROM glyphs WHERE id=?")
+      .bind(newId)
+      .first())
+  ) {
+    return new Err(ErrCode.RecordNotFound, "替换目标字形不存在");
   }
 
-  // 更新 glyphs 表的 references 字段
-  const { results: glyphs } = await env.CHAI.prepare(
-    `SELECT id, \`references\` FROM glyphs WHERE (\`references\` LIKE ? OR \`references\` LIKE ?) AND id != ?`,
-  )
-    .bind(`%"id":${oldId},%`, `%"id":${oldId}}%`, oldId)
-    .all<{ id: number; references: string }>();
-  if (glyphs?.length) {
-    const stmt = env.CHAI.prepare(
-      `UPDATE glyphs SET \`references\`=? WHERE id=?`,
-    );
-    const batch = glyphs
-      .map((g) => {
-        const parsed: {
-          id: number;
-          xbegin?: number;
-          ybegin?: number;
-          xend?: number;
-          yend?: number;
-        }[] = JSON.parse(g.references);
-        let changed = false;
-        for (const item of parsed) {
-          if (item.id === oldId) {
-            item.id = newId;
-            changed = true;
-          }
-        }
-        return changed ? stmt.bind(JSON.stringify(parsed), g.id) : null;
-      })
-      .filter((statement) => statement !== null);
-    if (batch.length) await env.CHAI.batch(batch);
-  }
-
+  // 同一事务更新两张表，按反向索引定位宿主，保留布局、来源等其余字段。
+  const statements = [
+    ["characters", "unicode", "glyphs", "-owner-1", "owner<0"],
+    ["glyphs", "id", '"references"', "owner", "owner>=0 AND owner!=?1"],
+  ].map(([table, pk, column, owner, condition]) =>
+    env.CHAI.prepare(`
+      UPDATE ${table} SET ${column}=(
+        SELECT json_group_array(json(CASE WHEN json_extract(value,'$.id')=?1
+          THEN json_set(value,'$.id',?2) ELSE value END))
+        FROM json_each(${table}.${column})
+      ) WHERE ${pk} IN (SELECT ${owner} FROM glyph_usage WHERE target=?1 AND ${condition})
+    `).bind(oldId, newId),
+  );
+  await env.CHAI.batch(statements);
   return true;
 }

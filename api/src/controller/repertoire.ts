@@ -9,6 +9,7 @@ import {
 import { Err, ErrCode, Ok, type Result } from "../error/error";
 import type { 原始汉字模型 } from "../model/repertoire";
 import { Model } from "../model/repertoire";
+import { 读取快照 } from "../snapshots";
 
 export async function validateUnicode(request: IRequest, _env: Env, ctx: Ctx) {
   const unicode = parseInt(request.params.unicode, 10);
@@ -42,10 +43,7 @@ export async function checkNotExist(_request: IRequest, env: Env, ctx: Ctx) {
 }
 
 export async function ListAll(_request: Request, env: Env) {
-  const { results } = await env.CHAI.prepare(
-    "SELECT unicode, tygf, gb2312, glyphs, name FROM repertoire",
-  ).all<原始汉字模型>();
-  return results;
+  return 读取快照(env, "repertoire");
 }
 
 /** GET:/repertoire/:unicode */

@@ -3,6 +3,7 @@ import { cors } from "itty-router/cors";
 import type { Ctx, Env } from "./dto/context";
 import { Err, ErrCode } from "./error/error";
 import { routerApi } from "./router/router";
+import { 更新快照 } from "./snapshots";
 
 const { preflight, corsify } = cors({
   allowHeaders: ["Content-Type", "Authorization", "X-Glyph-ID-Version"],
@@ -30,14 +31,16 @@ const router = Router()
 */
 
 export default {
+  async scheduled(_event: ScheduledController, env: Env) {
+    await 更新快照(env);
+  },
   async fetch(request: Request, env: Env, ctx: Ctx): Promise<Response> {
-    if (
+    const writing =
       !["GET", "HEAD", "OPTIONS"].includes(request.method) &&
       /^\/(glyphs|characters|repertoire)(\/|$)/.test(
         new URL(request.url).pathname,
-      ) &&
-      request.headers.get("X-Glyph-ID-Version") !== "1"
-    ) {
+      );
+    if (writing && request.headers.get("X-Glyph-ID-Version") !== "1") {
       return corsify(
         Response.json(
           {
@@ -53,9 +56,32 @@ export default {
 
     return await router
       .fetch(request, env, ctx)
-      .then(json)
+      .then(async (result) => {
+        if (writing && (result === true || typeof result === "number")) {
+          // 等待常规编辑发布，避免维护脚本在下一轮读到旧字库。
+          try {
+            await 更新快照(env);
+            if (
+              await env.CHAI.prepare(
+                "SELECT 1 FROM snapshot_dirty LIMIT 1",
+              ).first()
+            ) {
+              ctx.extraHeaders.set("X-Snapshot-Pending", "1");
+              ctx.waitUntil(更新快照(env));
+            }
+          } catch (error) {
+            ctx.extraHeaders.set("X-Snapshot-Pending", "1");
+            console.error("字库已写入，等待重试发布", error);
+          }
+        }
+        return json(result);
+      })
       .then((response: Response) => {
         response.headers.set("X-Glyph-ID-Version", "1");
+        response.headers.set(
+          "Access-Control-Expose-Headers",
+          "X-Glyph-ID-Version, X-Snapshot-Key, X-Snapshot-Pending, ETag",
+        );
         // 注入附加响应头
         for (const [key, value] of ctx.extraHeaders.entries()) {
           response.headers.set(key, value);
