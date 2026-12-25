@@ -11,6 +11,11 @@ import { APP_VERSION } from "./version";
 
 export const useHashRouter = import.meta.env.MODE !== "CF";
 
+/**
+ * 「融合」的说明文字。字形表表头与编辑字形数据弹窗共用，鼠标停留显示。
+ */
+export const 融合说明 = "把复合体压成一个部件，以便跨分部取码。";
+
 export function getCurrentId(): string {
   const pathSegments = useHashRouter
     ? location.hash.split("/")

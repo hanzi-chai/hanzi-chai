@@ -1,3 +1,4 @@
+import { QuestionCircleOutlined } from "@ant-design/icons";
 import type {
   ProFormInstance,
   ProFormListProps,
@@ -14,7 +15,7 @@ import {
   ProFormText,
 } from "@ant-design/pro-components";
 import type { FormListFieldData, MenuProps } from "antd";
-import { Button, Dropdown, Flex, Input, Typography } from "antd";
+import { Button, Checkbox, Dropdown, Flex, Input, Tooltip, Typography } from "antd";
 import type { BaseOptionType } from "antd/es/select";
 import {
   isVectorStroke,
@@ -35,12 +36,13 @@ import {
   type 笔画名称,
   笔画表示方式,
   获取并列布局主轴,
+  获取融合字形集合,
 } from "hanzi-chai";
-import { useAtomValue } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import type { MutableRefObject, ReactElement } from "react";
 import { useRef, useState } from "react";
-import { 字库原子 } from "~/atoms";
-import { 数字 } from "~/utils";
+import { 分析配置原子, 字库原子, 数据配置原子 } from "~/atoms";
+import { 数字, 融合说明 } from "~/utils";
 import GlyphSelect from "./GlyphSelect";
 import GlyphView from "./GlyphView";
 import OperatorSelect from "./OperatorSelect";
@@ -257,6 +259,20 @@ export default function GlyphForm({
   const formRef = useRef<ProFormInstance>(undefined);
   const [fontChar, setFontChar] = useState<string | undefined>(undefined);
   const 字库 = useAtomValue(字库原子);
+  const 分析配置 = useAtomValue(分析配置原子);
+  const [数据配置, 设置数据配置] = useAtom(数据配置原子);
+  const 融合字形集合 = 获取融合字形集合(分析配置, 数据配置);
+
+  /** 融合挂在方案的数据配置上，和字形表那一列写的是同一个 `data.fusion`。 */
+  const 设置融合 = (id: number, 开: boolean) => {
+    if (readonly) return;
+    设置数据配置((当前配置) => {
+      const 集合 = new Set(获取融合字形集合(分析配置, 当前配置));
+      if (开) 集合.add(id);
+      else 集合.delete(id);
+      return { ...当前配置, fusion: [...集合] };
+    });
+  };
 
   const setGlyph = (glyph: 矢量笔画数据[]) => {
     const prevStrokes: (矢量笔画数据 | 引用笔画块数据)[] =
@@ -372,6 +388,30 @@ export default function GlyphForm({
             <ProFormItem label="结构" name="operator">
               <OperatorSelect className="w-16!" allowClear />
             </ProFormItem>
+            <ProFormDependency name={["id", "type"]}>
+              {(值) => {
+                const id = Number(值.id);
+                const 可融合 = !readonly && 值.type === "compound" && id > 0;
+                return (
+                  <ProFormItem
+                    label={
+                      <Tooltip title={融合说明}>
+                        <span className="cursor-help whitespace-nowrap">
+                          融合 <QuestionCircleOutlined className="text-gray-400" />
+                        </span>
+                      </Tooltip>
+                    }
+                  >
+                    <Checkbox
+                      checked={可融合 && 融合字形集合.has(id)}
+                      disabled={!可融合}
+                      aria-label={`融合字形 ${格式化字形ID(id)}`}
+                      onChange={(event) => 设置融合(id, event.target.checked)}
+                    />
+                  </ProFormItem>
+                );
+              }}
+            </ProFormDependency>
           </Flex>
           <Typography.Title level={5}>引用</Typography.Title>
           <ProFormListMovable name="references" alwaysShowItemLabel>

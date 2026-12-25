@@ -1,4 +1,4 @@
-import { ReloadOutlined } from "@ant-design/icons";
+import { QuestionCircleOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Button, Checkbox, Flex, Popconfirm, Space, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import Table from "antd/es/table";
@@ -33,7 +33,7 @@ import {
   统一字形列表原子,
   远程原子,
 } from "~/atoms";
-import { errorFeedback } from "~/utils";
+import { errorFeedback, 融合说明 } from "~/utils";
 import BorderItem from "./BorderItem";
 import CharacterGlyphSwitcher from "./CharacterGlyphSwitcher";
 import FilterForm from "./FilterForm";
@@ -375,7 +375,13 @@ export default function GlyphTable() {
       },
     },
     {
-      title: "融合",
+      title: (
+        <Tooltip title={融合说明}>
+          <span className="cursor-help whitespace-nowrap">
+            融合 <QuestionCircleOutlined className="text-gray-400" />
+          </span>
+        </Tooltip>
+      ),
       key: "fusion",
       render: (_, record) => (
         <Checkbox
