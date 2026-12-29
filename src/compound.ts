@@ -48,8 +48,10 @@ class 复合体 {
   public name: string | undefined;
   public 结构描述字符: 结构描述字符;
   public 笔画列表: 引用笔画块数据[];
-  public 图形盒子: 图形盒子;
-  public 标准笔顺: string;
+  private 布局引用: 复合体数据["references"];
+  private 布局笔画?: 复合体数据["strokes"];
+  private 图形盒子缓存?: 图形盒子;
+  private 标准笔顺缓存?: string;
 
   constructor(
     数据: 复合体数据,
@@ -61,21 +63,50 @@ class 复合体 {
     this.笔画列表 = 数据.strokes?.length
       ? 数据.strokes
       : 部分列表.map((_, index) => ({ index }));
-    this.图形盒子 = 仿射合并(
-      部分列表.map((x) => x.图形盒子),
-      数据.references,
-      数据.operator,
-      数据.strokes,
-    );
-    this.标准笔顺 = this.获取笔画序列(默认分类器).join("");
+    this.布局引用 = 数据.references;
+    this.布局笔画 = 数据.strokes;
   }
 
   获取名称() {
     return `字形-${格式化字形ID(this.id)}`;
   }
 
+  get 图形盒子(): 图形盒子 {
+    this.图形盒子缓存 ??= 仿射合并(
+      this.部分列表.map((x) => x.图形盒子),
+      this.布局引用,
+      this.结构描述字符,
+      this.布局笔画,
+    );
+    return this.图形盒子缓存;
+  }
+
+  get 标准笔顺(): string {
+    this.标准笔顺缓存 ??= this.获取笔画序列(默认分类器).join("");
+    return this.标准笔顺缓存;
+  }
+
+  /** 统计原始笔顺的笔画数，不触发布局计算。 */
+  笔画数(): number {
+    if (!this.布局笔画?.length) {
+      return this.部分列表.reduce((总数, 部分) => 总数 + 部分.笔画数(), 0);
+    }
+    let 总数 = 0;
+    for (const 块 of this.布局笔画) {
+      const 部分 = this.部分列表[块.index];
+      if (!部分) continue;
+      const 部分笔画数 = 部分.笔画数();
+      const from = 块.from ?? 0;
+      const to = Math.min(部分笔画数, (块.to ?? 部分笔画数 - 1) + 1);
+      总数 += Math.max(0, to - from);
+    }
+    return 总数;
+  }
+
   替换分析部分(部分列表: 字形[]): 复合体 {
-    // 融合只改变分部边界。沿用已经排版的图形、笔顺和原字形 ID。
+    // 融合只改变分部边界。克隆前固定原实例的排版和笔顺，供替换后的字形沿用。
+    void this.图形盒子;
+    void this.标准笔顺;
     return Object.assign(Object.create(复合体.prototype) as 复合体, this, {
       部分列表,
     });

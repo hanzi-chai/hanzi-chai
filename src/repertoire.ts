@@ -763,7 +763,7 @@ class 字库 {
     for (const id of 融合字形集合) {
       const 字形 = this.获取字形(id);
       if (!字形 || 是部件(字形)) continue;
-      const 笔画数 = 字形.图形盒子.获取笔画列表().length;
+      const 笔画数 = 字形.笔画数();
       if (笔画数 < 1 || 笔画数 > 30)
         return default_err(`融合字形 ${id} 必须有 1 到 30 笔`);
     }

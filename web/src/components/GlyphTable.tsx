@@ -226,6 +226,7 @@ export const EditOrRedrawGraph = ({
 // 只要表格上有任一筛选生效，antd 就会把每条记录 Object.assign 浅拷贝成普通对象
 // （见 antd/es/table/hooks/useFilter 的 getFilterData），原型链随之丢失。
 // 因此列的 render 和 onFilter 里都不能用 instanceof，只能按自有的 type 字段判断。
+// 字形图形访问器同样在原型上，渲染时需从字库按 ID 取回原字形实例。
 const 是部件 = (record: 字形): record is 部件 => record.type === "component";
 
 const 类型名 = (record: 字形) => (是部件(record) ? "部件" : "复合体");
@@ -262,7 +263,7 @@ export default function GlyphTable() {
         <Flex className="flex-nowrap items-center gap-2">
           <Tooltip title={record.name}>
             <BorderItem>
-              <GlyphView glyph={record.图形盒子} />
+              <GlyphView glyph={字库.获取字形(record.id)!.图形盒子} />
             </BorderItem>
           </Tooltip>
           {格式化字形ID(record.id)}

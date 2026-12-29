@@ -100,7 +100,7 @@ class 部件 {
   public 笔画列表: 笔画图形[];
   public 矢量图形: 矢量图形数据;
   public 拓扑: 拓扑;
-  public 图形盒子: 图形盒子;
+  private 图形盒子缓存?: 图形盒子;
   public 标准笔顺: string;
 
   constructor(数据: 基本部件数据) {
@@ -109,8 +109,12 @@ class 部件 {
     this.矢量图形 = 数据.strokes;
     this.笔画列表 = 数据.strokes.map((x) => new 笔画图形(x));
     this.拓扑 = new 拓扑(this.笔画列表);
-    this.图形盒子 = 图形盒子.从笔画列表构建(this.矢量图形);
     this.标准笔顺 = this.获取笔画序列(默认分类器).join("");
+  }
+
+  get 图形盒子(): 图形盒子 {
+    this.图形盒子缓存 ??= 图形盒子.从笔画列表构建(this.矢量图形);
+    return this.图形盒子缓存;
   }
 
   获取名称() {

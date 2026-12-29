@@ -205,7 +205,8 @@ export const 如按笔顺排序字符原子 = atom((get) => {
   const 全部字符 = [...字库].map(([_, x]) => x.character);
   const result = sortBy(全部字符, (c) => {
     const 首个字形 = 字库.查询字符的字形(c)?.[0];
-    return 首个字形?.标准笔顺?.length ?? 0;
+    // 排序只需要笔画数量，不读取标准笔顺以免触发字形排版。
+    return 首个字形?.笔画数() ?? 0;
   });
   return ok(result);
 });

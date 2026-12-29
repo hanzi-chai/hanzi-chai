@@ -7,6 +7,8 @@ import { Button, Flex, Input, Select, Typography } from "antd";
 import {
   type 原始词典,
   type 基本信息,
+  字符,
+  type 字符数据,
   type 字集指示,
   字集过滤查找表,
   字集过滤选项,
@@ -21,7 +23,7 @@ import {
   读取表格,
   type 键位分布目标,
 } from "hanzi-chai";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import {
   type Atom,
   useAtom,
@@ -29,9 +31,10 @@ import {
   useSetAtom,
   type WritableAtom,
   基本信息原子,
-  字库原子,
+  字符列表原子,
   字集指示原子,
   用户原始词典原子,
+  用户字符列表原子,
   用户当量映射原子,
   用户键位分布目标原子,
   自定义分析数据库,
@@ -180,16 +183,25 @@ const ConfigInfo = () => {
 export default function Index() {
   useChaifenTitle("基本信息");
   const [字集指示, 设置字集指示] = useAtom(字集指示原子);
-  const 原始字库 = useAtomValue(字库原子);
-  const counter = Object.fromEntries(
-    Object.keys(字集过滤查找表).map((key) => [key as 字集指示, 0]),
-  ) as Record<字集指示, number>;
-  for (const [_, data] of 原始字库) {
-    for (const key of Object.keys(counter) as 字集指示[]) {
-      const fn = 字集过滤查找表[key];
-      if (fn(data.character, data)) counter[key]++;
+  const 字符列表 = useAtomValue(字符列表原子);
+  const 用户字符列表 = useAtomValue(用户字符列表原子);
+  const counter = useMemo(() => {
+    const counts = Object.fromEntries(
+      Object.keys(字集过滤查找表).map((key) => [key as 字集指示, 0]),
+    ) as Record<字集指示, number>;
+    const 合并字符 = new Map<number, 字符数据>();
+    for (const data of [...字符列表, ...用户字符列表]) {
+      合并字符.set(data.unicode, data);
     }
-  }
+    for (const data of 合并字符.values()) {
+      const 字符实例 = 字符.从码位创建(data.unicode);
+      if (!字符实例.ok) continue;
+      for (const key of Object.keys(counts) as 字集指示[]) {
+        if (字集过滤查找表[key](字符实例.value, data)) counts[key]++;
+      }
+    }
+    return counts;
+  }, [字符列表, 用户字符列表]);
 
   return (
     <EditorRow>
