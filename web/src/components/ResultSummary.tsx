@@ -1,8 +1,9 @@
-import { Button, Flex, Popover } from "antd";
+import { Button, Flex, Popover, Tooltip } from "antd";
 import {
   type 元素,
   type 基本分析,
   type 复合体,
+  格式化字形ID,
   解析自定义拆分字形,
   部件,
   部件字根,
@@ -197,7 +198,11 @@ export default function ResultSummary({
   return (
     <Flex gap="middle" justify="space-between">
       <Flex onClick={(e) => e.stopPropagation()} gap="small" align="center">
-        <GlyphView glyph={glyph.图形盒子} />
+        <Tooltip title={`字形-${格式化字形ID(glyph.id)}`}>
+          <span>
+            <GlyphView glyph={glyph.图形盒子} />
+          </span>
+        </Tooltip>
         {当前元素序列.map((元素, index) => (
           <Flex key={index} align="center">
             <BoxedElementWithTooltip element={元素} />
