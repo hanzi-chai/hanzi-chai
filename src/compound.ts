@@ -29,6 +29,7 @@ import {
 } from "./repertoire.js";
 import {
   default_err,
+  isVectorStroke,
   ok,
   type Result,
   仿射合并,
@@ -119,8 +120,17 @@ class 复合体 {
     return 部分列表;
   }
 
-  获取笔画序列(classifier: 分类器) {
-    return this.图形盒子.获取笔画列表().map((f) => classifier[f.feature]);
+  获取笔画序列(classifier: 分类器): number[] {
+    // 仿射变换只改变坐标，笔画名称保持不变。按笔画块合并各部分的笔顺即可，
+    // 无需为了读取笔顺而排版、变形字形的全部轮廓。
+    return this.笔画列表.flatMap((块) => {
+      if (isVectorStroke(块)) return [classifier[块.feature]];
+      const 部分 = this.部分列表[块.index];
+      if (!部分) return [];
+      return 部分
+        .获取笔画序列(classifier)
+        .slice(块.from ?? 0, 块.to === undefined ? undefined : 块.to + 1);
+    });
   }
 }
 

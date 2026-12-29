@@ -97,9 +97,9 @@ export default function ElementPicker() {
     if (二级类型 === "字根") {
       当前元素列表 = sortBy([...字符列表, ...字形列表], (e) => {
         if (e instanceof 字符) {
-          return 字库.查询字符的字形(e)?.[0]?.标准笔顺.length ?? 0;
+          return 字库.查询字符的字形(e)?.[0]?.笔画数() ?? 0;
         } else {
-          return e.标准笔顺.length;
+          return e.笔画数();
         }
       });
     } else if (二级类型 === "二笔") 当前元素列表 = 二笔列表;

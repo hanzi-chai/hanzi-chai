@@ -133,7 +133,7 @@ class 部件 {
     return this.笔画列表.length;
   }
 
-  获取笔画序列(classifier: 分类器) {
+  获取笔画序列(classifier: 分类器): number[] {
     return this.笔画列表.map((stroke) => classifier[stroke.feature]);
   }
 

@@ -23,7 +23,7 @@ import {
   自定义元素,
   部件,
 } from "hanzi-chai";
-import type { ComponentProps, MouseEventHandler } from "react";
+import { type ComponentProps, type MouseEventHandler, memo } from "react";
 import {
   useAtom,
   useAtomValue,
@@ -238,7 +238,11 @@ export const BoxedElementWithTooltip = ({ element }: { element: 元素 }) => {
   return core;
 };
 
-export const CharacterWithTooltip = ({ element }: { element: 元素 }) => {
+export const CharacterWithTooltip = memo(function CharacterWithTooltip({
+  element,
+}: {
+  element: 元素;
+}) {
   const keyboard = useAtomValue(键盘原子);
   const { mapping } = keyboard;
   const [currentElement, setElement] = useAtom(当前元素原子);
@@ -279,7 +283,7 @@ export const CharacterWithTooltip = ({ element }: { element: 元素 }) => {
   );
   if (!title) return core;
   return <Tooltip title={title}>{core}</Tooltip>;
-};
+});
 
 export const Box = ({ children }: { children?: React.ReactNode }) => (
   <div className="border border-black aspect-square min-w-100 min-h-100 max-w-100 max-h-100 text-[348px] leading-none relative z-0">
