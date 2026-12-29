@@ -24,15 +24,15 @@ import {
   type 字根元素,
   字符字形过滤器,
   格式化字形ID,
+  笔画,
   获取注册表,
   type 过滤器参数,
-  笔画,
   部件,
   部件字根,
   默认分类器,
   type 默认部件分析,
 } from "hanzi-chai";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   useAtom,
   useAtomValue,
@@ -132,6 +132,14 @@ const ExportDynamicAnalysis = () => {
   );
 };
 
+const 有过滤条件 = (filter: 过滤器参数) =>
+  Object.values(filter).some((value) => {
+    if (Array.isArray(value)) return value.length > 0;
+    return typeof value === "string"
+      ? value.trim() !== ""
+      : value !== undefined && value !== null;
+  });
+
 const AnalysisResults = ({ filter }: { filter: 过滤器参数 }) => {
   const 字库 = useAtomValue(字库原子);
   const [step, setStep] = useState(0 as 0 | 1);
@@ -160,7 +168,8 @@ const AnalysisResults = ({ filter }: { filter: 过滤器参数 }) => {
   const 是必要字根 = (e: 字根元素 | 字根) => {
     const 元素 = e instanceof 部件字根 ? e.元素 : e;
     return (
-      决策.get(元素) && (决策空间.get(元素) ?? []).every((x) => x.value !== null)
+      决策.get(元素) &&
+      (决策空间.get(元素) ?? []).every((x) => x.value !== null)
     );
   };
   const 部件分析内容: (NonNullable<CollapseProps["items"]>[number] & {
@@ -213,6 +222,44 @@ const AnalysisResults = ({ filter }: { filter: 过滤器参数 }) => {
   );
 
   const displays = [部件分析内容, 复合体分析内容] as const;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const wasFilteringRef = useRef(false);
+  const pageBeforeFilterRef = useRef<{
+    page: number;
+    step: 0 | 1;
+  } | null>(null);
+  useEffect(() => {
+    const filtering = 有过滤条件(filter);
+    if (filtering) {
+      if (!wasFilteringRef.current) {
+        pageBeforeFilterRef.current = {
+          page: pageRef.current,
+          step: stepRef.current,
+        };
+      }
+      setPage(1);
+    } else if (wasFilteringRef.current) {
+      const saved = pageBeforeFilterRef.current;
+      pageBeforeFilterRef.current = null;
+      setPage(saved?.step === stepRef.current ? saved.page : 1);
+    }
+    wasFilteringRef.current = filtering;
+  }, [filter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [step, 过滤必要字根, 只显示自定义]);
+
+  const total = displays[step].length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  useEffect(() => {
+    if (page !== currentPage) setPage(currentPage);
+  }, [page, currentPage]);
+
   return (
     <>
       <Flex gap="middle">
@@ -318,18 +365,21 @@ const AnalysisResults = ({ filter }: { filter: 过滤器参数 }) => {
         </Col>
       </Row>
       <Collapse
-        items={displays[step].slice((page - 1) * pageSize, page * pageSize)}
+        items={displays[step].slice(
+          (currentPage - 1) * pageSize,
+          currentPage * pageSize,
+        )}
         accordion={true}
         size="small"
         className="self-stretch"
       />
       <Pagination
-        current={page}
+        current={currentPage}
         onChange={(page, pageSize) => {
           setPage(page);
           setPageSize(pageSize);
         }}
-        total={displays[step].length}
+        total={total}
         pageSize={pageSize}
       />
     </>
