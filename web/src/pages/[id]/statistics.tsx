@@ -28,7 +28,7 @@ import {
 } from "hanzi-chai";
 import { useAtomValue } from "jotai";
 import { range, sumBy } from "lodash-es";
-import { Suspense, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import {
   useAtomValueUnwrapped,
   全部合法元素原子,
@@ -36,6 +36,10 @@ import {
   字母表原子,
   最大码长原子,
 } from "~/atoms";
+import {
+  type ElementFilterItem,
+  获取元素列筛选属性,
+} from "~/components/ElementColumnFilter";
 import KeySelect from "~/components/KeySelect";
 import {
   CodePositionDisplay,
@@ -198,46 +202,72 @@ interface UnaryDensity {
   name: string;
   items: Set<string>[];
   total: number;
+  element: 强类型元素位或编码 | undefined;
 }
 
 const UnaryDistribution = ({ init }: { init: AnalyzerForm }) => {
   const maxLength = useAtomValue(最大码长原子);
   const [analyzer, setAnalyzer] = useState(init);
   const assemblyResult = useAtomValueUnwrapped(如带归并组装结果原子);
-  const reverseMap = new Map<string, Set<string>[]>();
-  const relevant = 筛选组装结果(assemblyResult, analyzer);
   const { 名称映射 } = useAtomValueUnwrapped(全部合法元素原子);
-  for (const assembly of relevant) {
-    const { 词, 元素序列 } = assembly;
-    元素序列.元素序列.forEach((x, i) => {
-      const key = 序列化(x);
-      if (!reverseMap.has(key))
-        reverseMap.set(
-          key,
-          range(maxLength).map(() => new Set()),
-        );
-      reverseMap.get(key)?.[i]?.add(词.map((c) => c.获取名称()).join("")) ??
-        null;
-    });
-  }
-  const dataSource = [...reverseMap]
-    .map(([name, items]) => ({
-      name,
-      items,
-      total: sumBy(items, (x) => x.size),
-    }))
-    .sort((a, b) => b.total - a.total);
+  const 全部结果 = useMemo(() => {
+    const reverseMap = new Map<string, Set<string>[]>();
+    const relevant = 筛选组装结果(assemblyResult, analyzer);
+    for (const assembly of relevant) {
+      const { 词, 元素序列 } = assembly;
+      元素序列.元素序列.forEach((x, i) => {
+        const key = 序列化(x);
+        if (!reverseMap.has(key))
+          reverseMap.set(
+            key,
+            range(maxLength).map(() => new Set()),
+          );
+        reverseMap.get(key)?.[i]?.add(词.map((c) => c.获取名称()).join("")) ??
+          null;
+      });
+    }
+    return [...reverseMap]
+      .map(([name, items]) => {
+        const element = 反序列化(name, 名称映射);
+        return {
+          name,
+          items,
+          total: sumBy(items, (x) => x.size),
+          element: element.ok ? element.value : undefined,
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+  }, [analyzer, assemblyResult, maxLength, 名称映射]);
+  const 元素选项 = useMemo(() => {
+    const map = new Map<string, ElementFilterItem>();
+    for (const record of 全部结果) {
+      map.set(record.name, {
+        element: record.element,
+        node:
+          record.element === undefined ? (
+            record.name
+          ) : (
+            <CodePositionDisplay element={record.element} />
+          ),
+      });
+    }
+    return map;
+  }, [全部结果]);
+  const 元素筛选 = useMemo(
+    () => 获取元素列筛选属性<UnaryDensity>(元素选项, (record) => record.name),
+    [元素选项],
+  );
   const columns: ColumnsType<UnaryDensity> = [
     {
       title: "元素",
       dataIndex: "name",
       key: "name",
       render: (_, record) => {
-        const element = 反序列化(record.name, 名称映射)!;
-        if (!element.ok) return record.name;
-        return <CodePositionDisplay element={element.value!} />;
+        if (record.element === undefined) return record.name;
+        return <CodePositionDisplay element={record.element} />;
       },
       width: 192,
+      ...元素筛选,
     },
     ...range(maxLength).map((i) => ({
       title: `第${数字(i + 1)}码`,
@@ -273,7 +303,7 @@ const UnaryDistribution = ({ init }: { init: AnalyzerForm }) => {
         disablePosition
       />
       <Table
-        dataSource={dataSource}
+        dataSource={全部结果}
         columns={columns}
         size="small"
         rowKey="name"
