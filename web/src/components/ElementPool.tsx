@@ -12,7 +12,7 @@ import {
 import { type 元素, 字符, 解析字形ID } from "hanzi-chai";
 import { atomWithStorage } from "jotai/utils";
 import { useDeferredValue, useMemo, useState } from "react";
-import { useAtom, useAtomValue, 字库原子, 字形字符映射原子 } from "~/atoms";
+import { useAtom, useAtomValue, 可拖拽原子, 字库原子, 字形字符映射原子 } from "~/atoms";
 import {
   type 字符字形偏好,
   字符字形偏好列表,
@@ -48,6 +48,7 @@ export default function ElementPool({
   const pageSize = 100;
   const [input, setInput] = useState("");
   const 字库 = useAtomValue(字库原子);
+  const 可拖拽 = useAtomValue(可拖拽原子);
   const [isOpen, setOpen] = useState(false);
   const [显示康熙部首, 设置康熙部首] = useAtom(使用康熙部首原子);
   const [显示部首补充, 设置部首补充] = useAtom(使用部首补充原子);
@@ -158,7 +159,11 @@ export default function ElementPool({
       )}
       <Flex wrap="wrap" className="p-2 border border-black w-full">
         {range.map((x) => (
-          <CharacterWithTooltip key={元素键(x)} element={x} />
+          <CharacterWithTooltip
+            key={元素键(x)}
+            element={x}
+            可拖拽={可拖拽}
+          />
         ))}
       </Flex>
       {filtered.length > pageSize && (

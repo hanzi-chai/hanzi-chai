@@ -57,6 +57,63 @@
 .top-input:focus-within .ant-input-number-suffix {
   display: none;
 }
+/* 指标表大小对齐 PR 版的紧凑表格：12px 字号、30px 行高、左右 5px 内边距。 */
+.metric-global-toolbar {
+  padding: 2px 0;
+}
+
+.metric-table-compact .ant-table {
+  font-size: 12px;
+  line-height: 20px;
+}
+.metric-table-compact .ant-table-thead > tr > th,
+.metric-table-compact .ant-table-tbody > tr > td {
+  height: 30px;
+  padding: 4px 5px !important;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.metric-table-compact .ant-table-thead > tr > th.metric-group-divider {
+  position: relative;
+  text-align: center;
+}
+.metric-table-compact .ant-table-thead > tr > th.metric-group-divider::before {
+  background-color: #f0f0f0 !important;
+  transition: none !important;
+}
+.metric-table-compact .ant-table-thead > tr > th.metric-group-divider::after {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 1px;
+  height: 1.6em;
+  background-color: #f0f0f0;
+  content: "";
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.metric-table-compact .ant-table-column-sorters {
+  height: 20px;
+  gap: 2px !important;
+  line-height: 20px;
+}
+.metric-table-compact .ant-table-column-sorter {
+  font-size: 10px;
+  line-height: 1;
+}
+.metric-table-compact .ant-table-tbody > tr > td .ant-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  min-width: 0;
+  padding: 0 !important;
+  border: 0;
+  font-size: 12px;
+  line-height: 20px;
+  vertical-align: top;
+}
 /* 深色侧边栏的滚动条：Sider 的 collapse trigger 悬浮在底部 48px，菜单滚到底时
    最后一项「图示」会被它盖住，所以矮窗口下 Sider 必须可滚；但默认那条又白又粗的
    滚动条横在深底上非常扎眼。做成窄的深色滑块，融入侧边栏底色。 */

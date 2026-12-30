@@ -32,6 +32,7 @@ import {
   键盘原子,
 } from "~/atoms";
 import BorderItem from "./BorderItem";
+import { 刚拖完, 池拖拽入口 } from "./dragBridge";
 import GlyphView from "./GlyphView";
 import Item from "./Item";
 
@@ -240,8 +241,11 @@ export const BoxedElementWithTooltip = ({ element }: { element: 元素 }) => {
 
 export const CharacterWithTooltip = memo(function CharacterWithTooltip({
   element,
+  可拖拽,
 }: {
   element: 元素;
+  /** 元素页左侧的字根框：按住可以直接拖到右边的映射区，框里这一个不会消失。 */
+  可拖拽?: boolean;
 }) {
   const keyboard = useAtomValue(键盘原子);
   const { mapping } = keyboard;
@@ -273,9 +277,20 @@ export const CharacterWithTooltip = memo(function CharacterWithTooltip({
   }
   const core = (
     <Item
-      onClick={() =>
-        setElement(element === currentElement ? undefined : element)
+      onClick={() => {
+        // 拖完这一下浏览器还会补一个 click，别顺手把选中项改了
+        if (可拖拽 && 刚拖完()) return;
+        setElement(element === currentElement ? undefined : element);
+      }}
+      onPointerDown={
+        可拖拽
+          ? (event) => {
+              if (event.button !== 0) return;
+              池拖拽入口.开始?.(element.获取名称(), event.nativeEvent);
+            }
+          : undefined
       }
+      style={可拖拽 ? { cursor: "grab", touchAction: "none" } : undefined}
       type={type}
     >
       {text}

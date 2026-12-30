@@ -10,9 +10,12 @@ export * from "./analysis";
 export * from "./cache";
 export * from "./config";
 export * from "./data";
+export * from "./display";
 export * from "./encoder";
 export * from "./keyboard";
 export * from "./optimization";
+export * from "./selection";
+export * from "./冻结映射";
 
 export function useAddAtom<K extends string, V>(
   atom: WritableAtom<Record<K, V>, [SetStateAction<Record<K, V>>], void>,

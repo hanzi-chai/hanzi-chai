@@ -4,6 +4,8 @@ import {
   GF0014映射,
   ok,
   type 元素,
+  type Result,
+  type 组装配置,
   决策图,
   分析拼音,
   动态组装,
@@ -14,7 +16,7 @@ import {
   字库,
   type 字形,
   字形库,
-  type 字符,
+  字符,
   type 字符数据,
   序列化强类型决策,
   序列化强类型决策空间,
@@ -43,10 +45,11 @@ import {
   选取当前组装条目,
   type 键位分布目标,
 } from "hanzi-chai";
-import { atom } from "jotai";
+import { atom, type createStore } from "jotai";
 import { MiniDb } from "jotai-minidb";
 import { sortBy } from "lodash-es";
 import { 保存编码快照, 读取编码快照 } from "~/encoding-snapshot";
+import { 结果签名 } from "~/母数据";
 import { get预加载数据 } from "~/preload";
 import { thread, type 编码条目, type 编码结果 } from "~/utils";
 import {
@@ -115,6 +118,11 @@ export const 用户键位分布目标原子 =
 const 用户当量映射数据库 = new MiniDb<当量映射>({ name: "当量映射" });
 
 export const 用户当量映射原子 = 用户当量映射数据库.item("user_equivalence");
+
+/** 当前生效的当量映射：用户自定义优先，否则用默认。 */
+export const 当量映射原子 = atom(
+  (get) => get(用户当量映射原子) ?? get(默认当量原子),
+);
 
 export const 自定义分析数据库 = new MiniDb<自定义分析>({ name: "自定义分析" });
 
@@ -298,6 +306,19 @@ export const 强类型决策原子 = atom(
     set(决策原子, 序列化强类型决策(action));
   },
 );
+
+/**
+ * 母数据的签名：方案 + 每个字根的落位 + 影响数值的配置。
+ * 任何一处变（搬字根、改词规则、改码表）签名就变，绝不误用旧数据。
+ */
+export const 母数据签名原子 = atom((get) => {
+  const 决策 = get(强类型决策原子);
+  return 结果签名(
+    get(方案序列号原子),
+    get(配置原子),
+    决策.ok ? 决策.value : null,
+  );
+});
 
 export const 强类型决策空间原子 = atom(
   (get) => {
@@ -549,3 +570,128 @@ export const 联合结果原子 = atom(async (get) => {
   }
   return ok(combined);
 });
+
+/**
+ * 预测表「移除」行用：真按用户删掉字根映射那样重拆一遍字。
+ *
+ * 删除一个字根不是把它占的那几位码删掉：字根会从决策树里消失，原来靠它
+ * 拆开的字会被引擎拆成更细的字根/笔画，整条编码都会变。所以这里复制一份
+ * 决策、删掉名集里的字根，用新决策重新做字形分析、重新组装、重新编码。
+ *
+ * 只在预测弹窗里算一次，不写回任何原子、不污染缓存；与当前方案的原子
+ * 完全隔离，算完直接丢掉。
+ */
+export interface 移除模拟结果 {
+  /** 删掉映射后重新分析、组装、编码的全量联合，供「移除」行三列做全表重算。 */
+  联合: 联合条目[];
+  /**
+   * 被移除的那个字根自身，在删掉映射后被引擎拆成了哪几个字根（按书写顺序）。
+   * 传了拆字、且分析结果里找得到时才有值；找不到是 null（界面就不显示）。
+   */
+  拆分: string[] | null;
+}
+
+export async function 模拟移除字根(
+  store: ReturnType<typeof createStore>,
+  名集: ReadonlySet<string>,
+  拆字?: string,
+): Promise<Result<移除模拟结果, Error>> {
+  const 如决策 = store.get(强类型决策原子);
+  if (!如决策.ok) return 如决策;
+  const 新决策: 强类型决策 = new Map(如决策.value);
+  for (const 元素 of [...新决策.keys()]) {
+    if (名集.has(元素.获取名称())) 新决策.delete(元素);
+  }
+  const 如空间 = store.get(强类型决策空间原子);
+  if (!如空间.ok) return 如空间;
+  const 图 = new 决策图(新决策);
+  const 如线性 = 图.线性化();
+  if (!如线性.ok) return 如线性;
+
+  const 字库 = store.get(字库原子);
+  const 如字形配置 = store.get(字形分析配置原子);
+  if (!如字形配置.ok) return 如字形配置;
+  const 新字形配置 = {
+    ...如字形配置.value,
+    决策: 新决策,
+    决策空间: 如空间.value,
+    线性化决策: 如线性.value,
+  };
+  // 想要「这个字根自己会被拆成什么」，就得把它纳入这次字形分析：分析只覆盖
+  // 汉字集合里的字和它们用到的部件，像「齒」这种只在映射里当字根、词表里根本
+  // 不出现的字本来不在集合里，查不到就成了空白。多分析一个字只多一点开销，
+  // 组装只按词表取字，所以不会影响下面算出来的联合。
+  const 汉字集合 = store.get(汉字集合原子);
+  let 拆字字符: 字符 | undefined;
+  if (拆字 !== undefined) {
+    const 如全部 = store.get(全部合法元素原子);
+    const 元素 = 如全部.ok ? 如全部.value.名称映射.get(拆字) : undefined;
+    if (元素 instanceof 字符) 拆字字符 = 元素;
+  }
+  const 分析集合 =
+    拆字字符 !== undefined && !汉字集合.has(拆字字符)
+      ? new Set(汉字集合).add(拆字字符)
+      : 汉字集合;
+  const 如字形分析 = 字库.分析(新字形配置, 分析集合);
+  if (!如字形分析.ok) return 如字形分析;
+
+  // 被移除的字根自己会怎么拆：直接取删掉映射后分析结果里的首选拆分。
+  let 拆分: string[] | null = null;
+  if (拆字 !== undefined) {
+    const 分析们 =
+      拆字字符 !== undefined
+        ? 如字形分析.value.分析结果.get(拆字字符)
+        : // 字库里查不到这个字时（没有字形数据）退回按名字找，找得到就用
+          [...如字形分析.value.分析结果].find(
+            ([字]) => 字.获取名称() === 拆字,
+          )?.[1];
+    const 首选 = 分析们?.[0];
+    if (首选) 拆分 = 首选.字根序列.map((根) => 根.获取名称());
+  }
+
+  const 如组装配置 = store.get(组装配置原子);
+  if (!如组装配置.ok) return 如组装配置;
+  const 新组装配置: 组装配置 = {
+    ...如组装配置.value,
+    决策: 新决策,
+    决策空间: 如空间.value,
+    线性化决策: 如线性.value,
+  };
+  const 如组装 = 组装(
+    新组装配置,
+    store.get(拼音分析结果原子),
+    如字形分析.value,
+  );
+  if (!如组装.ok) return 如组装;
+  const 原始词列表 = 如组装.value;
+  const 优先简码映射 = store.get(优先简码映射原子);
+  const 词列表 = 添加优先简码(原始词列表, 优先简码映射);
+
+  const 序列化词列表 = 序列化组装结果(词列表);
+  const 输入 = 构建编码输入(
+    store.get(配置原子),
+    序列化词列表,
+    store.get(用户键位分布目标原子) ?? store.get(默认键位分布目标原子),
+    store.get(用户当量映射原子) ?? store.get(默认当量原子),
+  );
+  const 结果 = await thread.spawn<[编码结果, 评估指标]>("encode", [
+    输入,
+    store.get(默认目标原子),
+  ]);
+  const [编码表] = 结果;
+  return ok({
+    拆分,
+    联合: 词列表.map((词条, i) => {
+      const { 词, ...码 } = 编码表[i] ?? {
+        全码: "",
+        简码: "",
+        全码排名: 0,
+        简码排名: 0,
+      };
+      return {
+        ...(原始词列表[i] ?? { ...词条, 拼音来源列表: [] }),
+        ...码,
+      };
+    }),
+  });
+}
